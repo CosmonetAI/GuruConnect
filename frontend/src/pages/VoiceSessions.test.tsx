@@ -137,6 +137,25 @@ describe('live session integration', () => {
     expect(JSON.parse(write![1].body)).toMatchObject({ type: 'invoice', customer_type: 'customer', source_document_id: 'invoice-7', line_items: [{ tax_id: 'tax-18' }] })
   })
 
+  it('keeps the GST picker visible after opening and closing the document review', async () => {
+    const tax = { tax_id: 'tax-18', tax_name: 'GST18', tax_percentage: 18 }
+    installLiveApi((path) => {
+      if (path === '/zoho/taxes') return { taxes: [tax], zoho_region: 'in' }
+      if (path.endsWith('/sales-documents/options')) return { mode: 'zoho', email: { configured: false }, document_types: ['invoice', 'quote', 'sales-order'], taxes: [tax], customer: { name: 'Customer A', phone: '9876543210', email: '' } }
+      return undefined
+    })
+    await openFirst()
+    await act(async () => mocks.recorder!.onConversationChange('clip-a'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Add to cart BLDC fan' }))
+    fireEvent.click(await screen.findByRole('button', { name: /No tax/ }))
+    fireEvent.click(screen.getByRole('option', { name: /GST18/ }))
+    expect(await screen.findByText('GST18')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Complete cart' }))
+    await screen.findByRole('dialog', { name: 'Create sales document' })
+    fireEvent.click(screen.getByRole('button', { name: 'Close document modal' }))
+    expect(await screen.findByText('GST18')).toBeInTheDocument()
+  })
+
   it('labels local sample inventory and opens a download-only demo document review', async () => {
     mocks.localMode = true
     installLiveApi(path => path.endsWith('/live') ? { ...liveData(), recommendations: [{ ...fan, catalogue_source: 'local-demo' }], notices: [{ code: 'local_demo_catalogue' }] } : path.endsWith('/sales-documents/options') ? { mode: 'local-demo', email: { provider: 'smtp2go', configured: false }, document_types: ['invoice', 'quote', 'sales-order'], customer: { name: 'Customer A', phone: '9876543210', email: '' } } : undefined)

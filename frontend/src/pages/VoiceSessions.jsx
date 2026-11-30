@@ -893,12 +893,41 @@ export default function VoiceSessions() {
     finally { if (alive.current && ticket === contactRequest.current) setContactBusy(false); }
   };
   const loadSessionExtras = async (id, ticket = selection.current) => {
-    const noteData = await sessionCall(`/voice-sessions/${id}/notes`);
+    const [noteData, contextData] = await Promise.all([
+      sessionCall(`/voice-sessions/${id}/notes`),
+      sessionCall(`/voice-sessions/${id}/context`),
+    ]);
     if (!alive.current || ticket !== selection.current) return;
     setNotes(noteData.notes || []);
-    const requirements = [newProduct()];
-    contextSaves.current.set(id, { saved: JSON.stringify({ product_requirements: requirements, cart: [] }), running: false, pending: null });
-    setProductRequirements(requirements); setCart([]); setSelectedTaxId(""); setCartOpen(false); setContextHydrated(id);
+    const requirements = Array.isArray(contextData?.product_requirements) && contextData.product_requirements.length
+      ? contextData.product_requirements
+      : [newProduct()];
+    const restoredCart = (Array.isArray(contextData?.cart) ? contextData.cart : []).filter((line) => line && typeof line === "object").map((line) => {
+      const itemId = line.item_id || line.item?.item_id || line.product_id || line.id || line.sku || "";
+      const name = line.name || line.item_name || line.product || line.description || "Product";
+      const rate = Number(line.rate ?? line.selling_price ?? line.selling_rate ?? line.sales_rate ?? line.unit_price ?? line.price ?? 0);
+      const taxId = line.tax_id || line.tax?.tax_id || line.tax?.id || line.tax_details?.tax_id || undefined;
+      return {
+        ...line,
+        item_id: itemId,
+        product: line.product || name,
+        name,
+        item_name: line.item_name || name,
+        quantity: Math.max(1, Number(line.quantity || 1)),
+        rate: Number.isFinite(rate) ? rate : 0,
+        discount: Math.max(0, Number(line.discount || 0)),
+        discount_type: line.discount_type || "percentage",
+        tax_id: taxId,
+      };
+    }).filter((line) => line.item_id);
+    const restoredTaxId = String(restoredCart.find((line) => line.tax_id)?.tax_id || "");
+    const savedState = { product_requirements: requirements, cart: restoredCart };
+    contextSaves.current.set(id, { saved: JSON.stringify(savedState), running: false, pending: null });
+    setProductRequirements(requirements);
+    setCart(restoredCart);
+    setSelectedTaxId(restoredTaxId);
+    setCartOpen(restoredCart.length > 0);
+    setContextHydrated(id);
   };
   const clearLiveWorkspace = () => {
     documentSnapshot.current = null; setDocumentModalOpen(false); setDocumentOptions(null); setDocumentCart([]); setDocumentError(""); setDocumentProgress(null); setDocumentResult(null); setDocumentBusy(""); setDocumentPendingCreation(false);
@@ -1350,12 +1379,14 @@ export default function VoiceSessions() {
     try {
       const options = await sessionCall(`/voice-sessions/${selectedSession}/sales-documents/options`);
       if (!alive.current || currentDocumentScope.current !== scope || sessionRef.current !== selectedSession || ticket !== selection.current) return;
-      if (Array.isArray(options.taxes)) { setZohoTaxes(options.taxes); setZohoTaxRegion(options.zoho_region || null); setTaxesUpdatedAt(options.taxes_updated_at || null); }
+      if (Array.isArray(options.taxes)) setZohoTaxes(options.taxes);
+      if (Object.prototype.hasOwnProperty.call(options, "zoho_region")) setZohoTaxRegion(options.zoho_region || null);
+      if (Object.prototype.hasOwnProperty.call(options, "taxes_updated_at")) setTaxesUpdatedAt(options.taxes_updated_at || null);
       const availableTypes = sourceDocumentId ? (options.document_edit_types || options.document_types || []) : (options.document_create_types || options.document_types || []);
       const supportedTypes = availableTypes.filter((type) => customerType === "dealer" ? type === "purchase-order" : ["invoice", "quote", "sales-order"].includes(type));
       if (!supportedTypes.length) throw new Error("No sales document types are available for this customer.");
       const customer = { ...identity, ...(options.customer || {}) };
-      const snapshot = { scope, session: selectedSession, cart: lines, options: { ...options, customer, document_types: supportedTypes }, sourceDocumentType, sourceDocumentId, sourceDocumentNumber, result: null };
+      const snapshot = { scope, session: selectedSession, cart: lines, options: { ...options, customer, document_types: supportedTypes }, sourceDocumentType, sourceDocumentId, sourceDocumentNumber, enquiryId: selectedContact?.enquiry_id || null, result: null };
       documentSnapshot.current = snapshot;
       setDocumentOptions(snapshot.options); setDocumentCart(lines); setDocumentResult(null); setDocumentError(""); setDocumentPendingCreation(false);
       setDocumentType(sourceDocumentType && supportedTypes.includes(sourceDocumentType) ? sourceDocumentType : supportedTypes[0]); setDocumentEmail(customer.email || "");
@@ -1437,7 +1468,7 @@ export default function VoiceSessions() {
     const lines = snapshot.cart.map((line) => ({ item_id: line.item_id || line.id, quantity: Number(line.quantity), rate: Number(line.rate || 0), discount: Number(line.discount || 0), discount_type: line.discount_type || "percentage", tax_id: line.tax_id || undefined, description: line.notes || line.product || line.name || "" }));
     if (!lines.length || lines.some((line) => !line.item_id || !Number.isFinite(line.quantity) || line.quantity <= 0)) { setDocumentError("Select at least one catalogue product with a valid quantity."); return; }
     const updateExisting = !existing && snapshot.sourceDocumentId && snapshot.sourceDocumentType === type;
-    const body = snapshot.pendingCreation ? snapshot.createAction.body : existing ? { recipient } : { type, customer_type: customerType === "dealer" ? "vendor" : "customer", delivery: downloadOnly ? "download" : "email", recipient: downloadOnly ? "" : recipient, line_items: lines, ...(updateExisting ? { source_document_id: snapshot.sourceDocumentId, source_document_number: snapshot.sourceDocumentNumber } : {}) };
+    const body = snapshot.pendingCreation ? snapshot.createAction.body : existing ? { recipient } : { type, customer_type: customerType === "dealer" ? "vendor" : "customer", delivery: downloadOnly ? "download" : "email", recipient: downloadOnly ? "" : recipient, line_items: lines, ...(snapshot.enquiryId ? { enquiry_id: snapshot.enquiryId } : {}), ...(updateExisting ? { source_document_id: snapshot.sourceDocumentId, source_document_number: snapshot.sourceDocumentNumber } : {}) };
     const signature = JSON.stringify(body);
     const actionName = existing ? "emailAction" : "createAction";
     if (snapshot[actionName]?.signature !== signature) snapshot[actionName] = { signature, requestId: crypto.randomUUID(), body };

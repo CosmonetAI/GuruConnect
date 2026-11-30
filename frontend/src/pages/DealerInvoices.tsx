@@ -9,6 +9,7 @@ import '../styles/dealer.css'
 type Invoice = { invoice_id: string; invoice_number?: string; status?: string; date?: string; total?: number; balance?: number; can_update?: boolean; state?: string }
 type Response = { items: Invoice[]; unresolved_count?: number }
 const money = (value: number) => new Intl.NumberFormat(undefined, { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(value || 0)
+const outstandingBalance = (invoice: Invoice) => ['void', 'cancelled', 'canceled'].includes(String(invoice.status || '').toLowerCase()) ? 0 : (Number(invoice.balance) || 0)
 
 export default function DealerInvoices() {
   const { workspace } = useOffice()
@@ -39,7 +40,7 @@ export default function DealerInvoices() {
               ? <Link className="dealer-invoice-number dealer-invoice-link" to={`/dealer/add-to-cart?invoice=${encodeURIComponent(invoice.invoice_id)}`}>{invoice.invoice_number || invoice.invoice_id}</Link>
               : <span className="dealer-invoice-number">{invoice.invoice_number || invoice.invoice_id}</span>}</td>
             <td>{invoice.date || '—'}</td><td><span className={`dealer-status dealer-status-${String(invoice.status || 'unknown').toLowerCase().replace(/[^a-z]+/g, '-')}`}>{invoice.status || invoice.state || 'Unavailable'}</span></td>
-            <td>{money(Number(invoice.total) || 0)}</td><td>{money(Number(invoice.balance) || 0)}</td>
+            <td>{money(Number(invoice.total) || 0)}</td><td>{money(outstandingBalance(invoice))}</td>
             <td className="dealer-actions"><button title="Download invoice PDF" aria-label={`Download ${invoice.invoice_number || invoice.invoice_id}`} onClick={() => void download(invoice.invoice_id)}><Download size={16} /></button>
               {invoice.can_update && <button title="Update invoice" aria-label={`Update ${invoice.invoice_number || invoice.invoice_id}`} onClick={() => navigate(`/dealer/add-to-cart?invoice=${encodeURIComponent(invoice.invoice_id)}`)}><Pencil size={16} /></button>}</td>
           </tr>)}</tbody></table></div> : <p className="dealer-empty"><ReceiptText size={20} />No confirmed invoices have been generated yet.</p>}

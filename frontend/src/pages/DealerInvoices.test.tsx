@@ -7,6 +7,7 @@ vi.mock('../contexts/OfficeContext', () => ({ useOffice: () => ({ workspace: { i
 vi.mock('../hooks/useScopedResource', () => ({
   useScopedResource: () => ({ data: { items: [
     { invoice_id: 'draft-123', invoice_number: 'INV-1', status: 'draft', can_update: true },
+    { invoice_id: 'sent-123', invoice_number: 'INV-3', status: 'sent', can_update: true },
     { invoice_id: 'paid-123', invoice_number: 'INV-2', status: 'paid', can_update: false },
   ] } }),
 }))
@@ -22,6 +23,6 @@ it('opens an editable invoice in the cart but does not link a paid invoice', () 
     <Route path="/dealer/add-to-cart" element={<CartLocation />} />
   </Routes></MemoryRouter>)
   expect(screen.queryByRole('link', { name: 'INV-2' })).not.toBeInTheDocument()
-  fireEvent.click(screen.getByRole('link', { name: 'INV-1' }))
-  expect(screen.getByText('Cart: ?invoice=draft-123')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('link', { name: 'INV-3' }))
+  expect(screen.getByText('Cart: ?invoice=sent-123')).toBeInTheDocument()
 })

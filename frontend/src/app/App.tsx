@@ -41,6 +41,12 @@ const RoleRoute: FC<{ roles: string[]; children: ReactNode; ownerOverride?: bool
   const { workspace } = useOffice()
   return workspace && (roles.includes(workspace.role) || (ownerOverride && workspace.actor_role === 'owner')) ? <>{children}</> : <Navigate to="/dashboard" replace />
 }
+const DealerSetupRoute: FC<{ children: ReactNode }> = ({ children }) => {
+  const { workspace, workspaces } = useOffice()
+  const hasDealers = workspaces.some(item => item.role === 'dealer')
+  const canManageDealers = (workspace?.role === 'owner' || workspace?.role === 'salesperson') && hasDealers
+  return canManageDealers ? <>{children}</> : <Navigate to="/dashboard" replace />
+}
 
 export default function App() {
   return (
@@ -76,7 +82,7 @@ export default function App() {
         <Route path="settings" element={<WorkspaceSettings />} />
         <Route path="dealer/add-to-cart" element={<RoleRoute roles={['dealer']} ownerOverride={false}><DealerOrder /></RoleRoute>} />
         <Route path="dealer/invoices" element={<RoleRoute roles={['dealer']} ownerOverride={false}><DealerInvoices /></RoleRoute>} />
-        <Route path="dealers" element={<RoleRoute roles={['owner']} ownerOverride={false}><DealerManagement /></RoleRoute>} />
+        <Route path="dealers" element={<DealerSetupRoute><DealerManagement /></DealerSetupRoute>} />
         <Route path="ai-chats" element={<AIChats />} />
         <Route path="products" element={<Products />} />
         <Route path="contacts" element={<Contacts />} />
