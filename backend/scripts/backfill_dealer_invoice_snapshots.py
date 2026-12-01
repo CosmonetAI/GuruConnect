@@ -25,7 +25,8 @@ def rows_to_backfill(organisation_id=None, dealer_id=None):
     filters = [
         "zoho_invoice_id is not null",
         "(invoice_number is null or invoice_status is null or invoice_date is null "
-        "or invoice_total is null or invoice_balance is null)",
+        "or invoice_total is null or invoice_balance is null "
+        "or invoice_is_editable is null)",
     ]
     params = {}
     if organisation_id:

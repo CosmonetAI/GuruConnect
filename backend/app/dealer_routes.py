@@ -332,19 +332,25 @@ def _invoice_can_update(invoice):
         and not _invoice_has_payment(invoice)
 
 
-def _invoice_snapshot(invoice, status_override=None):
+def _invoice_snapshot(invoice, status_override=None, invoice_id=None):
     """Return the small provider snapshot needed by the Dealer list/KPIs."""
     invoice = invoice if isinstance(invoice, dict) else {}
     total = _decimal_value(invoice.get("total"))
     balance = _decimal_value(invoice.get("balance"))
     editable = invoice.get("is_editable")
+    if editable is None:
+        # Zoho does not return a reliable editability field. A cached invoice
+        # with a provider ID can be opened through the detail route, where the
+        # real invoice and line items are fetched before editing. The list
+        # route still applies its existing status/payment guards.
+        editable = bool(str(invoice_id or invoice.get("invoice_id") or ""))
     return {
         "invoice_number": str(invoice.get("invoice_number") or "") or None,
         "invoice_status": status_override or str(invoice.get("status") or "") or None,
         "invoice_date": str(invoice.get("date") or invoice.get("invoice_date") or "") or None,
         "invoice_total": total,
         "invoice_balance": balance,
-        "invoice_is_editable": bool(editable) if editable is not None else None,
+        "invoice_is_editable": bool(editable),
     }
 
 
@@ -365,7 +371,7 @@ def _creation_invoice_snapshot(invoice, preview):
 
 def _cache_invoice_reference(reference_id, invoice, status_override=None):
     """Persist provider figures without overwriting values absent in a partial response."""
-    values = _invoice_snapshot(invoice, status_override)
+    values = _invoice_snapshot(invoice, status_override, invoice.get("invoice_id") if isinstance(invoice, dict) else None)
     with require_db() as db:
         db.execute(text("""update dealer_invoice_references set
                 invoice_number=coalesce(:invoice_number,invoice_number),
@@ -387,7 +393,7 @@ def _cache_invoice_reference(reference_id, invoice, status_override=None):
 
 def _cache_invoice_by_id(org, dealer, invoice_id, invoice, status_override=None):
     """Refresh an existing cached invoice only when a real Zoho read occurs."""
-    values = _invoice_snapshot(invoice, status_override)
+    values = _invoice_snapshot(invoice, status_override, invoice_id)
     with require_db() as db:
         db.execute(text("""update dealer_invoice_references set
                 invoice_number=coalesce(:invoice_number,invoice_number),
