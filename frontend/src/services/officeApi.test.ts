@@ -144,7 +144,7 @@ describe('request deadlines cover auth, fetch and response bodies', () => {
     mocks.getSession.mockImplementation(() => new Promise(resolve => { resolveSession = resolve }))
     const api = await load(); const pending = api.request('/enquiries')
     const rejected = expect(pending).rejects.toMatchObject({ status: 504, code: 'request_timeout' })
-    await vi.advanceTimersByTimeAsync(10000); await rejected
+    await vi.advanceTimersByTimeAsync(45000); await rejected
     resolveSession({ data: { session: { access_token: 'late-session' } } }); await Promise.resolve(); await Promise.resolve()
     expect(fetch).not.toHaveBeenCalled()
   })
@@ -153,7 +153,7 @@ describe('request deadlines cover auth, fetch and response bodies', () => {
     vi.mocked(fetch).mockResolvedValue({ ok: true, status: 200, json: () => new Promise(() => undefined) } as Response)
     const api = await load(); const pending = api.request('/enquiries')
     const rejected = expect(pending).rejects.toMatchObject({ status: 504, code: 'request_timeout' })
-    await vi.advanceTimersByTimeAsync(10000); await rejected
+    await vi.advanceTimersByTimeAsync(45000); await rejected
     expect(fetch).toHaveBeenCalledOnce()
   })
   it('gives a write thirty seconds without automatically resubmitting it', async () => {

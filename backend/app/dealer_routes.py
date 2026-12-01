@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import json
 import logging
@@ -559,29 +560,38 @@ async def dealer_invoices():
             {"org": org, "dealer": dealer}).all()]
     blocked_updates = {row["previous_zoho_invoice_id"] for row in rows
                        if row["previous_zoho_invoice_id"] and row["state"] in {"creating", "replacing", "void_pending", "uncertain", "cleanup_pending"}}
-    invoices = []
-    for row in rows:
+
+    # Refresh the provider-backed details concurrently. The old sequential
+    # loop made page load time grow with every invoice and exceeded the
+    # browser's read deadline on the deployed service.
+    semaphore = asyncio.Semaphore(4)
+
+    async def refresh_invoice(row):
         if not row["zoho_invoice_id"]:
-            continue
-        previous = _set_account(row["account_member_id"])
-        try:
-            connection = _account_status(row["account_member_id"])
-            result = await zoho.books_invoice(connection["organization_id"], row["zoho_invoice_id"])
-            invoice = result.get("invoice") or {}
-            invoices.append({"invoice_id": row["zoho_invoice_id"], "invoice_number": invoice.get("invoice_number"),
-                             "status": invoice.get("status"), "date": invoice.get("date"),
-                             "total": invoice.get("total"), "balance": invoice.get("balance"),
-                             "state": row["state"], "previous_invoice_id": row["previous_zoho_invoice_id"],
-                             "can_update": _invoice_can_update(invoice) and row["state"] == "active"
-                             and str(row["account_member_id"]) == str(mapping["account_member_id"])
-                             and row["zoho_invoice_id"] not in blocked_updates})
-        except Exception as error:
-            log.warning("dealer_invoice_refresh_failed invoice_id=%s exception_type=%s",
-                        row["zoho_invoice_id"], type(error).__name__)
-            invoices.append({"invoice_id": row["zoho_invoice_id"], "state": row["state"],
-                             "status": "Unavailable", "can_update": False})
-        finally:
-            set_member_id(previous)
+            return None
+        async with semaphore:
+            previous = _set_account(row["account_member_id"])
+            try:
+                connection = _account_status(row["account_member_id"])
+                result = await zoho.books_invoice(connection["organization_id"], row["zoho_invoice_id"])
+                invoice = result.get("invoice") or {}
+                return {"invoice_id": row["zoho_invoice_id"], "invoice_number": invoice.get("invoice_number"),
+                        "status": invoice.get("status"), "date": invoice.get("date"),
+                        "total": invoice.get("total"), "balance": invoice.get("balance"),
+                        "state": row["state"], "previous_invoice_id": row["previous_zoho_invoice_id"],
+                        "can_update": _invoice_can_update(invoice) and row["state"] == "active"
+                        and str(row["account_member_id"]) == str(mapping["account_member_id"])
+                        and row["zoho_invoice_id"] not in blocked_updates}
+            except Exception as error:
+                log.warning("dealer_invoice_refresh_failed invoice_id=%s exception_type=%s",
+                            row["zoho_invoice_id"], type(error).__name__)
+                return {"invoice_id": row["zoho_invoice_id"], "state": row["state"],
+                        "status": "Unavailable", "can_update": False}
+            finally:
+                set_member_id(previous)
+
+    invoices = [invoice for invoice in await asyncio.gather(*(refresh_invoice(row) for row in rows))
+                if invoice is not None]
     unresolved = sum(1 for row in rows if row["state"] in {"creating", "replacing", "void_pending", "uncertain", "cleanup_pending"})
     return {"items": invoices, "unresolved_count": unresolved}
 

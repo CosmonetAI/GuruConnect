@@ -10,6 +10,13 @@ const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
 export const localMode = !configured && loopback && (import.meta.env.DEV || import.meta.env.VITE_LOCAL_MODE === 'true');
 export const supabase = configured ? createClient(url!, key!, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } }) : null;
 export const apiBase = (import.meta.env.VITE_API_URL || 'http://127.0.0.1:8010').replace(/\/$/, '');
+const configuredReadTimeout = Number(import.meta.env.VITE_API_READ_TIMEOUT_MS);
+// Zoho-backed reads can include auth refresh plus one or more provider calls.
+// Keep the deadline bounded, but do not cancel a healthy deployed request at
+// ten seconds while the backend is still waiting on Zoho.
+export const readTimeoutMs = Number.isFinite(configuredReadTimeout) && configuredReadTimeout >= 1000
+  ? configuredReadTimeout
+  : 45000;
 const serviceErrorMessages: Record<string, string> = {
   api_unreachable: localMode ? 'Local services could not be reached. Check the running API and refresh this screen.' : 'Workspace services could not be reached. Check your connection and try again.',
   configuration_mismatch: 'Workspace services are using different modes. Ask your administrator to finish the workspace setup, then try again.',
@@ -81,7 +88,7 @@ export async function request<T>(path: string, workspace?: string | null, init: 
   init.signal?.addEventListener('abort', cancelled, { once: true });
   if (init.signal?.aborted) cancelled();
   const read = ['GET', 'HEAD'].includes((init.method ?? 'GET').toUpperCase());
-  const timeout = setTimeout(() => abort.abort(new DOMException('The request took too long.', 'TimeoutError')), read ? 10000 : 30000);
+  const timeout = setTimeout(() => abort.abort(new DOMException('The request took too long.', 'TimeoutError')), read ? readTimeoutMs : 30000);
   try {
     return await abortable((async () => {
       if (abort.signal.aborted) throw abort.signal.reason;
