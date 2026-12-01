@@ -280,17 +280,24 @@ async def analytics(
 async def list_workspaces(request: Request, user: User = Depends(current_user)):
     async with request.app.state.db.connection() as connection:
         rows = await many(connection, """
-            select o.id, o.name, m.user_id as member_id, m.role, actor.role as actor_role, p.display_name
+            select o.id, o.name, m.user_id as member_id, m.role, actor.role as actor_role, p.display_name,
+                   m.created_at as member_created_at,
+                   case when m.role='dealer' and dam.dealer_id is not null
+                        then coalesce(account_profile.display_name,account_user.email) end as account_name,
+                   (m.role='dealer' and dam.dealer_id is not null) as mapping_configured,
+                   case when m.role='dealer' then dam.discount_percent end as discount_percent
             from organisations o
             join members actor on actor.organisation_id=o.id and actor.user_id=%s and actor.status='active'
             join members m on m.organisation_id=o.id and m.status='active'
             left join profiles p on p.id=m.user_id
             left join dealer_account_mappings dam
               on dam.organisation_id=o.id and dam.dealer_id=m.user_id
+            left join profiles account_profile on account_profile.id=dam.account_member_id
+            left join auth.users account_user on account_user.id=dam.account_member_id
             where m.user_id=%s
                or (actor.role='owner' and m.role in ('salesperson', 'receptionist', 'dealer'))
                or (actor.role='salesperson' and m.role='dealer' and dam.account_member_id=actor.user_id)
-            order by o.created_at, case when m.user_id=%s then 0 else 1 end, p.display_name
+            order by o.created_at, case when m.user_id=%s then 0 else 1 end, m.created_at desc, p.display_name
         """, (user.id, user.id, user.id))
     return {"items": rows, "next_cursor": None}
 
@@ -314,6 +321,10 @@ async def team(request: Request, context: Workspace = Depends(administrator)):
     async with request.app.state.db.connection() as connection:
         rows = await many(connection, """
             select m.*,p.display_name,
+                   case when m.role='dealer' and dam.dealer_id is not null
+                        then coalesce(account_profile.display_name,account_user.email) end as account_name,
+                   (m.role='dealer' and dam.dealer_id is not null) as mapping_configured,
+                   case when m.role='dealer' then dam.discount_percent end as discount_percent,
                    case
                      when coalesce(p.final_status, p.availability_status)='on_leave' and coalesce(p.final_status_until, p.leave_end_date) >= current_date then 'on_leave'
                      when coalesce(p.final_status, p.availability_status)='inactive' then 'inactive'
@@ -327,7 +338,10 @@ async def team(request: Request, context: Workspace = Depends(administrator)):
                    case when m.status <> 'active' then m.status when u.confirmed_at is null then 'invited' else 'active' end as status
             from members m left join profiles p on p.id=m.user_id
             join auth.users u on u.id=m.user_id
-            where m.organisation_id=%s order by m.created_at
+            left join dealer_account_mappings dam on dam.organisation_id=m.organisation_id and dam.dealer_id=m.user_id
+            left join profiles account_profile on account_profile.id=dam.account_member_id
+            left join auth.users account_user on account_user.id=dam.account_member_id
+            where m.organisation_id=%s order by m.created_at desc
         """, (context.id,))
         invitations = await many(connection, "select id,email,role,expires_at,accepted_at,revoked_at from invites where organisation_id=%s order by created_at desc limit 100", (context.id,))
     return {"items": rows, "invites": invitations, "next_cursor": None}

@@ -1,6 +1,6 @@
 from contextlib import asynccontextmanager
 from copy import deepcopy
-import asyncio, json
+import asyncio, json, math
 import hashlib
 import hmac
 import secrets
@@ -428,6 +428,35 @@ def _session(db, session_id, *, lock=False):
     return row_dict(row)
 
 
+def _session_enquiry(db, session, enquiry_id=None):
+    """Resolve the registration enquiry belonging to a sales session.
+
+    Registration creates the durable enquiry first and then provisions its
+    Bigin lead in the background. Session document creation must use that same
+    enquiry, rather than searching by name and accidentally creating a second
+    opportunity for a repeat customer.
+    """
+    params = {**scope_parameters(),
+              'session': str(session.get('id')),
+              'conversation': str(session.get('conversation_id')) if session.get('conversation_id') else None,
+              'phone': str(session.get('phone') or ''),
+              'email': str(session.get('email') or '').strip().lower(),
+              'enquiry': str(enquiry_id) if enquiry_id else None}
+    condition = "e.id=cast(:enquiry as uuid)" if enquiry_id else """
+        ((:conversation is not null and e.conversation_id=cast(:conversation as uuid))
+         or (:phone <> '' and e.phone=:phone)
+         or (:email <> '' and lower(coalesce(e.payload->>'email',''))=:email))
+    """
+    row = db.execute(text(f"""select e.id,e.payload,e.bigin_deal_id,e.bigin_pipeline_id,e.bigin_contact_id,e.stage
+        from guruconnect_enquiries e
+        where e.organisation_id=cast(:org as uuid)
+          and ({condition})
+          and (:admin or e.assigned_to=cast(:member as uuid) or e.owner_id=cast(:member as uuid))
+        order by case when :conversation is not null and e.conversation_id=cast(:conversation as uuid) then 0 else 1 end,
+                 e.created_at desc limit 1"""), params).mappings().first()
+    return dict(row) if row else None
+
+
 def _session_messages(db, session_id, *, history=False):
     columns = 'm.role,m.content' if history else 'm.id,m.role,m.content,m.intent,m.metadata,m.created_at'
     suffix = ' order by m.created_at desc limit 10' if history else ' order by m.created_at'
@@ -459,6 +488,11 @@ def _recording_status_label(row):
 
 
 def _voice_history(db, session):
+    linked_enquiry = _session_enquiry(db, session)
+    if linked_enquiry:
+        session = {**session, 'enquiry_id': str(linked_enquiry['id']),
+                   'enquiry_stage': linked_enquiry.get('stage'),
+                   'bigin_deal_id': linked_enquiry.get('bigin_deal_id') or session.get('bigin_deal_id')}
     params = {**scope_parameters(), 'session': str(session['id']), 'customer': str(session['customer_id'])}
     chunks = [row_dict(row) for row in db.execute(text("""select r.id,r.chunk_index,r.duration_seconds,r.mime_type,r.size_bytes,r.object_path,r.created_at
       from chat_recording_chunks r join chat_sessions s on s.id=r.session_id
@@ -1205,9 +1239,16 @@ def pipeline_new_enquiries():
     result = []
     for row in rows:
         payload = row.payload if isinstance(row.payload, dict) else {}
+        dealer_invoice = payload.get('source') == 'dealer_invoice'
+        document_generated = dealer_invoice or payload.get('sessionDocumentTotal') not in (None, '')
+        deal_name = (f"{row.customer_name} - New invoice generated"
+                     if document_generated else f"{row.customer_name} - New enquiry")
+        invoice_total = payload.get('total') if dealer_invoice else payload.get('sessionDocumentTotal')
         result.append({'id': f"new-enquiry:{row.id}", 'sourceEnquiryId': str(row.id),
-                       'Deal_Name': f"{row.customer_name} - New enquiry", 'Stage': 'New enquiry',
+                       'Deal_Name': deal_name, 'Stage': 'New enquiry',
+                       'Amount': invoice_total, 'Expected_Revenue': invoice_total,
                        'Contact_Name': {'name': row.customer_name, 'id': row.bigin_contact_id} if row.bigin_contact_id else {'name': row.customer_name},
+                       'Owner': {'name': payload.get('assignedExecutive')} if payload.get('assignedExecutive') else None,
                        'Description': payload.get('notes') or payload.get('customerNotes') or payload.get('purposeDescription') or '',
                        'Phone': row.phone, 'Email': payload.get('email') or '', 'Created_Time': row.created_at.isoformat(),
                        'follow_up_required': bool(row.follow_up_required), 'internal_enquiry': True})
@@ -1251,7 +1292,10 @@ async def pipeline_from_enquiry(body: dict):
     try:
         provisioned = await provision_enquiry_lead(
             zoho, name=row['customer_name'], phone=row['phone'], email=payload.get('email', ''),
-            details={'deal_name': f"{row['customer_name']} - New enquiry", 'description': payload.get('notes') or payload.get('customerNotes') or 'Moved from ConnectCosmos New enquiry'},
+            details={'deal_name': f"{row['customer_name']} - New invoice generated" if (payload.get('source') == 'dealer_invoice' or payload.get('sessionDocumentTotal') not in (None, '')) else f"{row['customer_name']} - New enquiry",
+                     'description': payload.get('notes') or payload.get('customerNotes') or 'Moved from ConnectCosmos New enquiry',
+                     'amount': payload.get('total') or payload.get('sessionDocumentTotal'),
+                     'expected_revenue': payload.get('total') or payload.get('sessionDocumentTotal')},
             pipeline_id=pipeline_id, stage=stage)
         contact = provisioned['contact']; record = provisioned['record']
         books_contact = provisioned.get('books_contact') or {}
@@ -2501,7 +2545,51 @@ def _sales_document_service(session_id):
         session = _session(db, session_id)
     scope = {**{'organisation_id': str(context.id), 'member_id': str(context.member_id)}, 'session_id': str(session_id)}
     customer = {key: session.get(key) or '' for key in ('name', 'phone', 'email')}
-    return SalesDocumentService(DocumentRepository(scope, database_factory=require_db), customer, zoho=zoho, settings=settings)
+
+    async def sync_document_to_pipeline(row, body):
+        total = row.get('total')
+        try:
+            amount = float(total)
+        except (TypeError, ValueError):
+            return
+        if not math.isfinite(amount):
+            return
+        with require_db() as db:
+            enquiry = _session_enquiry(db, session, getattr(body, 'enquiry_id', None))
+            if not enquiry:
+                return
+            payload = dict(enquiry.get('payload') or {})
+            payload.update({
+                'sessionDocumentType': row.get('type'),
+                'sessionDocumentId': row.get('external_id'),
+                'sessionDocumentNumber': row.get('number'),
+                'sessionDocumentTotal': amount,
+                'dealValue': amount,
+                'expectedRevenue': amount,
+            })
+            db.execute(text("""update guruconnect_enquiries
+                set payload=cast(:payload as jsonb),crm_sync_error=null,updated_at=now()
+                where id=cast(:enquiry as uuid) and organisation_id=cast(:org as uuid)"""),
+                       {**scope_parameters(), 'enquiry': str(enquiry['id']), 'payload': json.dumps(payload, ensure_ascii=False)})
+            db.commit()
+            deal_id = enquiry.get('bigin_deal_id')
+        if not deal_id:
+            return
+        try:
+            response = await zoho.update_pipeline(str(deal_id), {'Amount': amount, 'Expected_Revenue': amount})
+            record = _bigin_record(response)
+            if record:
+                _cache_recent_rows('pipelines', [record])
+        except Exception as error:
+            log.warning('session_document_pipeline_update_failed enquiry_id=%s deal_id=%s exception_type=%s', enquiry['id'], deal_id, type(error).__name__)
+            with require_db() as db:
+                db.execute(text("""update guruconnect_enquiries set crm_sync_error=:error
+                    where id=cast(:enquiry as uuid) and organisation_id=cast(:org as uuid)"""),
+                           {**scope_parameters(), 'enquiry': str(enquiry['id']), 'error': type(error).__name__})
+                db.commit()
+
+    return SalesDocumentService(DocumentRepository(scope, database_factory=require_db), customer, zoho=zoho, settings=settings,
+                                document_sync=sync_document_to_pipeline)
 
 
 from .sales_documents import install_sales_document_routes

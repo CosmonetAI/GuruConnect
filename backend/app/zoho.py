@@ -596,6 +596,32 @@ class ZohoClient:
         if query: params['search_text'] = str(query).strip()[:100]
         if date: params['date'] = date
         return await self.request('GET','/books/v3/items',params=params)
+    async def download_books_item_image(self, org, item_id):
+        await self.refresh()
+        connection = self._connection()
+        if not connection or not connection.get('access_token'):
+            raise RuntimeError('Zoho is not connected')
+        api_domain = connection.get('api_domain') or zoho_endpoints(connection.get('zoho_region'))['api_domain']
+        path = f'/books/v3/items/{item_id}/image'
+        params = {'organization_id': org}
+        response = None
+        for attempt in range(2):
+            headers = {'Authorization': f"Zoho-oauthtoken {connection['access_token']}"}
+            started_at = external_started('zoho', f'GET {path}')
+            try:
+                async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
+                    response = await client.get(f'{api_domain}{path}', headers=headers, params=params)
+                _log_zoho_response(f'GET {path}', started_at, response)
+            except Exception as error:
+                external_failed('zoho', f'GET {path}', started_at, error, status=getattr(response, 'status_code', None))
+                raise
+            if response.status_code != 401 or attempt:
+                break
+            await self.refresh(force=True)
+            connection = self._connection()
+            api_domain = connection.get('api_domain') or zoho_endpoints(connection.get('zoho_region'))['api_domain']
+        response.raise_for_status()
+        return response
     async def books_item(self,org,item_id): return await self.request('GET',f'/books/v3/items/{item_id}',params={'organization_id':org})
     async def update_books_item(self,org,item_id,data): return await self.request('PUT',f'/books/v3/items/{item_id}',params={'organization_id':org},json=data)
     async def create_books_item(self,org,data): return await self.request('POST','/books/v3/items',params={'organization_id':org},json=data)
@@ -677,6 +703,7 @@ class ZohoClient:
         return await self.request('POST','/books/v3/invoices',params=params,json=data)
     async def update_invoice(self,org,invoice_id,data): return await self.request('PUT',f'/books/v3/invoices/{invoice_id}',params={'organization_id':org},json=data)
     async def delete_invoice(self,org,invoice_id): return await self.request('DELETE',f'/books/v3/invoices/{invoice_id}',params={'organization_id':org})
+    async def send_invoice(self,org,invoice_id): return await self.request('POST',f'/books/v3/invoices/{invoice_id}/status/sent',params={'organization_id':org},json={})
     async def void_invoice(self,org,invoice_id): return await self.request('POST',f'/books/v3/invoices/{invoice_id}/status/void',params={'organization_id':org})
     async def email_invoice(self,org,invoice_id,data=None): return await self.request('POST',f'/books/v3/invoices/{invoice_id}/email',params={'organization_id':org},json=data or {})
     async def list_invoices(self,org): return await self.request('GET','/books/v3/invoices',params={'organization_id':org,'per_page':200,'page':1})

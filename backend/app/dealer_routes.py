@@ -51,7 +51,8 @@ def _mapping(dealer_id):
     with require_db() as db:
         row = db.execute(text("""select d.dealer_id,d.account_member_id,d.books_contact_id,
                 d.discount_percent,d.gst_group_id,m.role as account_role,
-                coalesce(p.display_name, u.email, 'Account') as account_name
+                coalesce(p.display_name, u.email, 'Account') as account_name,
+                u.email as account_email
             from dealer_account_mappings d
             join members m on m.organisation_id=d.organisation_id and m.user_id=d.account_member_id and m.status='active'
             join auth.users u on u.id=m.user_id
@@ -159,7 +160,11 @@ async def _invoice_payload(org, mapping, cart):
                               "discount_percent": float(mapping["discount_percent"]),
                               "subtotal": float(line_subtotal), "discount": float(line_discount), "gst": float(line_gst),
                               "total": float(line_taxable + line_gst)})
-    payload = {"customer_id": str(mapping["books_contact_id"]), "line_items": rows}
+    payload = {
+        "customer_id": str(mapping["books_contact_id"]),
+        "reference_number": f"GC-{cart.action_key}",
+        "line_items": rows,
+    }
     subtotal = sum((Decimal(str(row["rate"])) * Decimal(str(row["quantity"])) for row in rows), Decimal(0))
     discount = (subtotal * Decimal(str(mapping["discount_percent"])) / Decimal(100)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     taxable = subtotal - discount
@@ -176,12 +181,155 @@ def _action_hash(cart):
 
 def _dealer_identity(dealer):
     with require_db() as db:
-        identity = db.execute(text("""select coalesce(nullif(p.display_name, ''), u.email) as name, u.email
+        identity = db.execute(text("""select coalesce(nullif(p.display_name, ''), u.email) as name, u.email,
+                coalesce(nullif(p.phone, ''), '') as phone
             from auth.users u left join profiles p on p.id=u.id
             where u.id=cast(:dealer as uuid)"""), {"dealer": dealer}).mappings().first()
-    if not identity or not identity["email"]:
+    if not identity or not identity.get("email"):
         raise HTTPException(409, "The Dealer needs an email address before a Zoho Books customer can be linked.")
     return dict(identity)
+
+
+def _dealer_invoice_enquiry_key(dealer, invoice_id):
+    return f"dealer-invoice:{dealer}:{invoice_id}"
+
+
+def _dealer_invoice_enquiry_data(dealer, mapping, identity, invoice_id, cart, preview):
+    name = str(identity.get("name") or identity.get("email") or "Dealer").strip()[:200]
+    phone = str(identity.get("phone") or "").strip()
+    if not 7 <= len(phone) <= 20:
+        phone = "Not provided"
+    preview = preview if isinstance(preview, dict) else {}
+    preview_lines = preview.get("lines") if isinstance(preview.get("lines"), list) else []
+    products = []
+    for line in preview_lines:
+        if not isinstance(line, dict):
+            continue
+        products.append({
+            "item_id": str(line.get("item_id") or ""),
+            "name": str(line.get("name") or "Product"),
+            "quantity": line.get("quantity"),
+            "rate": line.get("rate"),
+            "discount": line.get("discount"),
+            "gst": line.get("gst"),
+            "total": line.get("total"),
+        })
+    if not products:
+        products = [{"item_id": line.item_id, "quantity": float(line.quantity)} for line in cart.lines]
+    product_text = ", ".join(
+        f"{item.get('name') or item.get('item_id')} x {item.get('quantity')}" for item in products
+    )
+    amount = preview.get("total")
+    notes = f"Dealer invoice {invoice_id} generated from Dealer ordering."
+    if product_text:
+        notes += f" Products: {product_text}."
+    if amount not in (None, ""):
+        notes += f" Total: {amount}."
+    data = {
+        "customerName": name,
+        "phone": phone,
+        "email": str(identity.get("email") or "").strip(),
+        "channel": "Dealer invoice",
+        "branch": "Dealer ordering",
+        "assignedExecutive": str(mapping.get("account_name") or "Owner / Sales Rep"),
+        "assignedSalespersonEmail": str(mapping.get("account_email") or ""),
+        "dealerId": str(dealer),
+        "dealerInvoiceId": str(invoice_id),
+        "source": "dealer_invoice",
+        "products": products,
+        "notes": notes,
+    }
+    for key in ("subtotal", "discount", "gst", "total"):
+        if preview.get(key) not in (None, ""):
+            data[key] = preview[key]
+    return data, name, phone
+
+
+def _record_dealer_invoice_enquiry(org, dealer, mapping, identity, invoice_id, cart, preview, idempotency_invoice_id=None):
+    """Put a Dealer invoice in the mapped account's internal New enquiry queue."""
+    payload, name, phone = _dealer_invoice_enquiry_data(dealer, mapping, identity, invoice_id, cart, preview)
+    owner_id = str(mapping["account_member_id"])
+    idempotency_key = _dealer_invoice_enquiry_key(dealer, idempotency_invoice_id or invoice_id)
+    payload_hash = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
+    with require_db() as db:
+        existing = db.execute(text("""select id,payload from guruconnect_enquiries
+            where organisation_id=cast(:org as uuid) and owner_id=cast(:owner as uuid)
+              and idempotency_key=:key"""),
+            {"org": org, "owner": owner_id, "key": idempotency_key}).mappings().first()
+        if existing:
+            previous_payload = existing.get("payload") if isinstance(existing.get("payload"), dict) else {}
+            merged_payload = {**previous_payload, **payload}
+            merged_hash = hashlib.sha256(json.dumps(merged_payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
+            db.execute(text("""update guruconnect_enquiries set payload=cast(:payload as jsonb),
+                    payload_hash=:payload_hash,customer_name=:name,phone=:phone,assigned_to=cast(:owner as uuid),
+                    unread=true,books_contact_id=coalesce(:books_contact,books_contact_id)
+                where id=cast(:id as uuid) and organisation_id=cast(:org as uuid)"""),
+                {"payload": json.dumps(merged_payload, ensure_ascii=False), "payload_hash": merged_hash,
+                 "name": name, "phone": phone, "owner": owner_id,
+                 "books_contact": str(mapping.get("books_contact_id") or "") or None,
+                 "id": str(existing["id"]), "org": org})
+            db.commit()
+            return str(existing["id"]), False
+        row = db.execute(text("""insert into guruconnect_enquiries
+            (organisation_id,owner_id,conversation_id,idempotency_key,payload_hash,payload,
+             customer_name,phone,channel,branch,assigned_to,stage,unread,books_contact_id)
+            values(cast(:org as uuid),cast(:owner as uuid),null,:key,:payload_hash,
+                   cast(:payload as jsonb),:name,:phone,'Dealer invoice','Dealer ordering',
+                   cast(:owner as uuid),'new',true,:books_contact)
+            returning id"""),
+            {"org": org, "owner": owner_id, "key": idempotency_key, "payload_hash": payload_hash,
+             "payload": json.dumps(payload, ensure_ascii=False), "name": name, "phone": phone,
+             "books_contact": str(mapping.get("books_contact_id") or "") or None}).mappings().first()
+        db.commit()
+    return str(row["id"]), True
+
+
+def _attach_dealer_invoice_to_pipeline(result, org, dealer, mapping, cart, previous_invoice_id=None):
+    """Best-effort pipeline handoff after Zoho confirms the Dealer invoice."""
+    invoice_id = str(result.get("invoice_id") or "")
+    if not invoice_id:
+        return result
+    try:
+        identity = _dealer_identity(dealer)
+        # A replacement keeps the original New enquiry idempotency key so an
+        # invoice edit updates the existing lead instead of creating another.
+        enquiry_id, created = _record_dealer_invoice_enquiry(
+            org, dealer, mapping, identity, invoice_id, cart, result.get("preview"),
+            idempotency_invoice_id=str(previous_invoice_id or invoice_id),
+        )
+        log.info("dealer_invoice_pipeline_handoff invoice_id=%s enquiry_id=%s action=%s",
+                 invoice_id, enquiry_id, "created" if created else "updated")
+    except Exception as error:
+        log.exception("dealer_invoice_pipeline_handoff_failed invoice_id=%s exception_type=%s", invoice_id, type(error).__name__)
+    return result
+
+
+def _decimal_value(value):
+    try:
+        amount = Decimal(str(value))
+    except (TypeError, ValueError, ArithmeticError):
+        return None
+    return amount if amount.is_finite() else None
+
+
+def _invoice_has_payment(invoice):
+    status = str(invoice.get("status") or "").lower()
+    if status in {"paid", "partially_paid"}:
+        return True
+    for key in ("payment_made", "amount_paid", "paid_amount"):
+        amount = _decimal_value(invoice.get(key))
+        if amount is not None and amount > 0:
+            return True
+    total = _decimal_value(invoice.get("total"))
+    balance = _decimal_value(invoice.get("balance"))
+    return total is not None and balance is not None and total > balance
+
+
+def _invoice_can_update(invoice):
+    status = str(invoice.get("status") or "").lower()
+    return status in {"draft", "sent", "due", "overdue", "unpaid"} \
+        and invoice.get("is_editable", True) is not False \
+        and not _invoice_has_payment(invoice)
 
 
 async def _ensure_dealer_contact(org, dealer, mapping, books_org, identity):
@@ -270,11 +418,11 @@ async def _create_and_record(org, dealer, mapping, cart, previous_invoice_id=Non
     existing = _existing_action(org, dealer, cart, previous_invoice_id)
     if existing:
         return {"invoice_id": existing["zoho_invoice_id"] or existing["previous_zoho_invoice_id"], "duplicate_request": True}
+    identity = _dealer_identity(dealer)
     previous_account = _set_account(mapping["account_member_id"])
     try:
         connection = _account_status(mapping["account_member_id"])
         payload, preview = await _invoice_payload(connection["organization_id"], mapping, cart)
-        identity = _dealer_identity(dealer) if not mapping.get("books_contact_id") else None
         action, fresh = _claim_action(org, dealer, mapping["account_member_id"], cart, previous_invoice_id)
         if not fresh:
             return {"invoice_id": action["zoho_invoice_id"] or action["previous_zoho_invoice_id"], "duplicate_request": True}
@@ -336,7 +484,20 @@ async def _create_and_record(org, dealer, mapping, cart, previous_invoice_id=Non
                 db.execute(text("update dealer_invoice_references set state='active',updated_at=now() where id=cast(:id as uuid)"),
                            {"id": str(action["id"])})
                 db.commit()
-        return {"invoice_id": invoice_id, "preview": preview}
+        email_status = "accepted"
+        send_status = "skipped"
+        try:
+            await zoho.email_invoice(connection["organization_id"], invoice_id, {"to_mail_ids": [identity["email"]]})
+            send_status = "accepted"
+            try:
+                await zoho.send_invoice(connection["organization_id"], invoice_id)
+            except Exception as error:
+                send_status = "failed"
+                log.warning("dealer_invoice_send_status_failed invoice_id=%s exception_type=%s", invoice_id, type(error).__name__)
+        except Exception as error:
+            email_status = "failed"
+            log.warning("dealer_invoice_email_failed invoice_id=%s exception_type=%s", invoice_id, type(error).__name__)
+        return {"invoice_id": invoice_id, "preview": preview, "email_status": email_status, "send_status": send_status}
     finally:
         set_member_id(previous_account)
 
@@ -367,6 +528,16 @@ async def dealer_products(search: str = ""):
     status = _account_status(mapping["account_member_id"])
     result = await zoho.search_books_items(status["organization_id"], search.strip()[:100], page=1)
     return {"items": result.get("items", result.get("data", []))}
+
+
+@router.get("/api/dealer/products/{item_id}/image")
+async def dealer_product_image(item_id: str):
+    if not re.fullmatch(r"[0-9]{1,64}", item_id):
+        raise HTTPException(422, "Select a valid Zoho Books product")
+    _, org, _, _ = _dealer_access()
+    response = await zoho.download_books_item_image(org, item_id)
+    return Response(response.content, media_type=response.headers.get("content-type") or "application/octet-stream",
+                    headers={"Cache-Control": "private, max-age=300"})
 
 
 @router.get("/api/dealer/gst-groups")
@@ -401,8 +572,7 @@ async def dealer_invoices():
                              "status": invoice.get("status"), "date": invoice.get("date"),
                              "total": invoice.get("total"), "balance": invoice.get("balance"),
                              "state": row["state"], "previous_invoice_id": row["previous_zoho_invoice_id"],
-                             "can_update": str(invoice.get("status") or "").lower() in {"draft", "due"}
-                             and invoice.get("is_editable", True) is not False and row["state"] == "active"
+                             "can_update": _invoice_can_update(invoice) and row["state"] == "active"
                              and str(row["account_member_id"]) == str(mapping["account_member_id"])
                              and row["zoho_invoice_id"] not in blocked_updates})
         except Exception as error:
@@ -438,7 +608,8 @@ async def dealer_invoice_detail(invoice_id: str):
 @router.post("/api/dealer/invoices")
 async def create_dealer_invoice(cart: DealerCart):
     _, org, dealer, mapping = _dealer_access()
-    return await _create_and_record(org, dealer, mapping, cart)
+    result = await _create_and_record(org, dealer, mapping, cart)
+    return _attach_dealer_invoice_to_pipeline(result, org, dealer, mapping, cart)
 
 
 @router.post("/api/dealer/preview")
@@ -470,8 +641,8 @@ async def replace_dealer_invoice(invoice_id: str, cart: DealerCart):
         detail = await zoho.books_invoice(status["organization_id"], invoice_id)
         invoice = detail.get("invoice") or {}
         invoice_status = str(invoice.get("status") or "").lower()
-        if invoice_status not in {"draft", "due"} or invoice.get("is_editable", True) is False:
-            raise HTTPException(409, "Only editable Draft or Due invoices can be updated")
+        if not _invoice_can_update(invoice):
+            raise HTTPException(409, "Only editable unpaid Draft, Sent, Due, or Overdue invoices can be updated")
         if invoice_status == "draft":
             payload, preview = await _invoice_payload(status["organization_id"], mapping, cart)
             customer_id = str(invoice.get("customer_id") or "")
@@ -517,8 +688,10 @@ async def replace_dealer_invoice(invoice_id: str, cart: DealerCart):
                 db.execute(text("update dealer_invoice_references set state='active',updated_at=now() where id=cast(:id as uuid)"),
                            {"id": str(action["id"])})
                 db.commit()
-            return {"invoice_id": invoice_id, "preview": preview}
-        return await _create_and_record(org, dealer, mapping, cart, invoice_id)
+            result = {"invoice_id": invoice_id, "preview": preview}
+            return _attach_dealer_invoice_to_pipeline(result, org, dealer, mapping, cart, invoice_id)
+        result = await _create_and_record(org, dealer, mapping, cart, invoice_id)
+        return _attach_dealer_invoice_to_pipeline(result, org, dealer, mapping, cart, invoice_id)
     finally:
         set_member_id(account_previous)
 

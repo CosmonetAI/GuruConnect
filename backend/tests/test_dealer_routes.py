@@ -7,6 +7,29 @@ import pytest
 from app import dealer_routes
 
 
+def test_dealer_invoice_pipeline_handoff_reuses_existing_lead_key(monkeypatch):
+    calls = []
+    monkeypatch.setattr(dealer_routes, "_dealer_identity", lambda _dealer: {
+        "name": "Dealer One", "email": "dealer@example.test", "phone": "9876543210",
+    })
+
+    def record(*args, **kwargs):
+        calls.append((args, kwargs))
+        return "enquiry-123", False
+
+    monkeypatch.setattr(dealer_routes, "_record_dealer_invoice_enquiry", record)
+    mapping = {"account_member_id": "account-123", "account_name": "Sales Rep"}
+    result = {"invoice_id": "replacement-invoice", "preview": {"total": 250}}
+
+    assert dealer_routes._attach_dealer_invoice_to_pipeline(
+        result, "org", "dealer", mapping, dealer_routes.DealerCart(
+            action_key=uuid4(), lines=[{"item_id": "123", "quantity": 2}],
+        ), "original-invoice"
+    ) == result
+    assert calls[0][1]["idempotency_invoice_id"] == "original-invoice"
+    assert calls[0][0][4] == "replacement-invoice"
+
+
 @pytest.mark.asyncio
 async def test_invoice_preview_applies_dealer_discount_and_gst_group(monkeypatch):
     async def catalogue_item(_org, item_id):
@@ -27,6 +50,7 @@ async def test_invoice_preview_applies_dealer_discount_and_gst_group(monkeypatch
     payload, preview = await dealer_routes._invoice_payload("books-org", mapping, cart)
 
     assert payload["customer_id"] == "contact-1"
+    assert payload["reference_number"] == f"GC-{cart.action_key}"
     assert payload["line_items"] == [{
         "item_id": "123", "quantity": 2.0, "rate": 100.0,
         "discount": "10%", "tax_id": "gst-18",
@@ -79,6 +103,16 @@ async def test_invoice_links_dealer_customer_in_selected_account_and_records_inv
         assert data["customer_id"] == "contact-123"
         return {"invoice": {"invoice_id": "invoice-123"}}
 
+    async def email_invoice(org, invoice_id, data):
+        assert dealer_routes.get_member_id() == account
+        assert (org, invoice_id, data) == ("books-org", "invoice-123", {"to_mail_ids": ["dealer@example.test"]})
+        return {"message": "Invoice sent"}
+
+    async def send_invoice(org, invoice_id):
+        assert dealer_routes.get_member_id() == account
+        assert (org, invoice_id) == ("books-org", "invoice-123")
+        return {"message": "Invoice status has been changed to Sent."}
+
     monkeypatch.setattr(dealer_routes, "require_db", DB)
     monkeypatch.setattr(dealer_routes, "_existing_action", lambda *_args: None)
     monkeypatch.setattr(dealer_routes, "_account_status", lambda _account: {"organization_id": "books-org"})
@@ -86,11 +120,15 @@ async def test_invoice_links_dealer_customer_in_selected_account_and_records_inv
     monkeypatch.setattr(dealer_routes, "_claim_action", lambda *_args: ({"id": uuid4()}, True))
     monkeypatch.setattr(dealer_routes.zoho, "ensure_books_contact", ensure_contact)
     monkeypatch.setattr(dealer_routes.zoho, "create_invoice", create_invoice)
+    monkeypatch.setattr(dealer_routes.zoho, "email_invoice", email_invoice)
+    monkeypatch.setattr(dealer_routes.zoho, "send_invoice", send_invoice)
     dealer_routes.set_member_id("original")
     try:
         cart = dealer_routes.DealerCart(action_key=uuid4(), lines=[{"item_id": "123", "quantity": 1}])
         result = await dealer_routes._create_and_record(str(uuid4()), dealer, mapping, cart)
         assert result["invoice_id"] == "invoice-123"
+        assert result["email_status"] == "accepted"
+        assert result["send_status"] == "accepted"
         assert any("update dealer_account_mappings" in sql and params["contact"] == "contact-123" for sql, params in writes)
         assert any("zoho_invoice_id=:invoice" in sql and params["invoice"] == "invoice-123" for sql, params in writes)
         assert dealer_routes.get_member_id() == "original"
@@ -216,7 +254,10 @@ async def test_invoice_list_reports_unresolved_actions_without_invoice_ids(monke
 @pytest.mark.parametrize("status,editable,mapped,expected", [
     ("draft", True, True, True),
     ("due", True, True, True),
+    ("sent", True, True, True),
+    ("overdue", True, True, True),
     ("paid", True, True, False),
+    ("partially_paid", True, True, False),
     ("draft", False, True, False),
     ("draft", True, False, False),
 ])
@@ -311,7 +352,10 @@ async def test_completed_draft_update_retry_returns_original_invoice(monkeypatch
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status,editable,allowed", [
     ("due", True, True),
+    ("sent", True, True),
+    ("overdue", True, True),
     ("paid", True, False),
+    ("partially_paid", True, False),
     ("draft", False, False),
 ])
 async def test_invoice_update_keeps_due_replacement_and_rejects_ineligible(monkeypatch, status, editable, allowed):
@@ -339,5 +383,5 @@ async def test_invoice_update_keeps_due_replacement_and_rejects_ineligible(monke
     if allowed:
         assert await dealer_routes.replace_dealer_invoice("invoice-123", cart) == {"invoice_id": "replacement"}
     else:
-        with pytest.raises(dealer_routes.HTTPException, match="Only editable Draft or Due"):
+        with pytest.raises(dealer_routes.HTTPException, match="Only editable unpaid"):
             await dealer_routes.replace_dealer_invoice("invoice-123", cart)

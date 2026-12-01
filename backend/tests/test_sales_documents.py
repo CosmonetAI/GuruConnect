@@ -133,6 +133,25 @@ async def test_selected_tax_id_overrides_catalogue_tax_for_books_document(tmp_pa
 
 
 @pytest.mark.asyncio
+async def test_created_session_document_syncs_the_registered_enquiry_link(tmp_path):
+    calls = []
+
+    async def sync_document(row, request):
+        calls.append((row, request))
+
+    service, books = setup(tmp_path)
+    service.document_sync = sync_document
+    request = body(enquiry_id=uuid4())
+
+    result = await service.create(request)
+
+    assert result['document']['total'] == 1800
+    assert len(calls) == 1
+    assert calls[0][0]['enquiry_id'] == str(request.enquiry_id)
+    assert calls[0][1].enquiry_id == request.enquiry_id
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(('kind', 'identity', 'number'), [
     ('invoice', '345', 'INV/3'),
     ('quote', '346', 'EST-3'),
