@@ -509,6 +509,10 @@ async def delete_member(user_id: UUID, request: Request, context: Workspace = De
 
     owner_id = context.user.id
     async with request.app.state.db.connection() as connection:
+        # Ownership is transferred in one transaction. The transfer migration
+        # makes the linked conversation FKs deferrable so leads, sessions, and
+        # recordings can change owner together before the member is removed.
+        await connection.execute("set constraints all deferred")
         member = await one(connection, "select role from members where organisation_id=%s and user_id=%s for update", (context.id, user_id))
         if not member:
             fail("member_not_found", 404)
@@ -516,31 +520,42 @@ async def delete_member(user_id: UUID, request: Request, context: Workspace = De
             fail("membership_change_denied", 403)
         if await one(connection, "select 1 from members where user_id=%s and organisation_id<>%s limit 1", (user_id, context.id)):
             fail("member_in_other_workspace", 409, "Remove this member from their other workspaces before deleting their Auth account")
-        if await one(connection, "select 1 from conversations where organisation_id=%s and owner_id=%s limit 1", (context.id, user_id)):
-            fail("member_has_workspace_data", 409, "Move or remove this member's conversations before deleting the account")
-
-        # Delete the member's Zoho credentials and all Zoho pipeline cache data.
+        # Delete the member's Zoho credentials and all Zoho Books/Bigin cache.
         await connection.execute("delete from zoho_pipeline_records where organisation_id=%s and member_id=%s", (context.id, user_id))
         await connection.execute("delete from zoho_pipeline_sync where organisation_id=%s and member_id=%s", (context.id, user_id))
+        await connection.execute("delete from zoho_recent_records where organisation_id=%s and member_id=%s", (context.id, user_id))
         await connection.execute("delete from zoho_connections where organisation_id=%s and member_id=%s", (context.id, user_id))
+        await connection.execute("update catalogue_index_scopes set active_snapshot_id=null where organisation_id=%s and member_id=%s", (context.id, user_id))
+        await connection.execute("delete from catalogue_index_scopes where organisation_id=%s and member_id=%s", (context.id, user_id))
+
+        # Dealer invoice pointers are not lead data. Remove references owned
+        # by a deleted Dealer, and move account ownership to the workspace
+        # owner when the departing member was the connected account.
+        await connection.execute("delete from dealer_invoice_references where organisation_id=%s and dealer_id=%s", (context.id, user_id))
+        await connection.execute("update dealer_invoice_references set account_member_id=%s where organisation_id=%s and account_member_id=%s", (owner_id, context.id, user_id))
+        await connection.execute("update dealer_account_mappings set account_member_id=%s where organisation_id=%s and account_member_id=%s", (owner_id, context.id, user_id))
 
         # Preserve ordinary workspace history under the owner while removing all
         # foreign-key references that would block Auth account deletion.
         await connection.execute("delete from recording_leases where organisation_id=%s and user_id=%s", (context.id, user_id))
         await connection.execute("delete from guruconnect_walkin_agents where organisation_id=%s and user_id=%s", (context.id, user_id))
         await connection.execute("update guruconnect_walkin_visits set registered_by=%s where organisation_id=%s and registered_by=%s", (owner_id, context.id, user_id))
-        await connection.execute("update guruconnect_walkin_visits set assigned_agent_id=null, assigned_at=null, status='Waiting for Assignment' where organisation_id=%s and assigned_agent_id=%s", (context.id, user_id))
+        await connection.execute("update guruconnect_walkin_visits set assigned_agent_id=%s, assigned_at=coalesce(assigned_at,now()) where organisation_id=%s and assigned_agent_id=%s", (owner_id, context.id, user_id))
         await connection.execute("update guruconnect_walkin_history set actor_id=%s where organisation_id=%s and actor_id=%s", (owner_id, context.id, user_id))
         await connection.execute("update guruconnect_walkin_recordings set owner_id=%s where organisation_id=%s and owner_id=%s", (owner_id, context.id, user_id))
+        await connection.execute("update guruconnect_missed_visitors set member_id=%s, registered_by=case when registered_by=%s then %s else registered_by end, assigned_agent_id=case when assigned_agent_id=%s then %s else assigned_agent_id end where organisation_id=%s and (member_id=%s or registered_by=%s or assigned_agent_id=%s)", (owner_id, user_id, owner_id, user_id, owner_id, context.id, user_id, user_id, user_id))
+        await connection.execute("update guruconnect_followup_email_deliveries set member_id=%s where organisation_id=%s and member_id=%s", (owner_id, context.id, user_id))
         await connection.execute("update guruconnect_enquiries set owner_id=%s, assigned_to=case when assigned_to=%s then %s else assigned_to end where organisation_id=%s and owner_id=%s", (owner_id, user_id, owner_id, context.id, user_id))
         await connection.execute("update customers set owner_id=%s, member_id=case when member_id=%s then %s else member_id end where organisation_id=%s and owner_id=%s", (owner_id, user_id, owner_id, context.id, user_id))
         await connection.execute("update chat_sessions set member_id=%s where organisation_id=%s and member_id=%s", (owner_id, context.id, user_id))
+        await connection.execute("update voice_sales_documents set member_id=%s where organisation_id=%s and member_id=%s", (owner_id, context.id, user_id))
         await connection.execute("update conversations set owner_id=%s where organisation_id=%s and owner_id=%s", (owner_id, context.id, user_id))
-        await connection.execute("update recorder_private.conversation_requests set owner_id=%s where organisation_id=%s and owner_id=%s", (owner_id, context.id, user_id))
+        await connection.execute("delete from recorder_private.conversation_requests where organisation_id=%s and owner_id=%s", (context.id, user_id))
         await connection.execute("update speaker_assignments set assigned_by=%s where assigned_by=%s", (owner_id, user_id))
         await connection.execute("update transcript_revisions set actor_id=%s where actor_id=%s", (owner_id, user_id))
         await connection.execute("update comparisons set requested_by=%s where requested_by=%s", (owner_id, user_id))
         await connection.execute("update audit_events set actor_id=%s where organisation_id=%s and actor_id=%s", (owner_id, context.id, user_id))
+        await connection.execute("update audit_events set member_id=%s where organisation_id=%s and member_id=%s", (owner_id, context.id, user_id))
         await connection.execute("update invites set invited_by=%s where organisation_id=%s and invited_by=%s", (owner_id, context.id, user_id))
         await connection.execute("update invites set accepted_by=null where organisation_id=%s and accepted_by=%s", (context.id, user_id))
         await connection.execute("delete from members where organisation_id=%s and user_id=%s", (context.id, user_id))

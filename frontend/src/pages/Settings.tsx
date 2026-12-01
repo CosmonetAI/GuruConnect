@@ -116,6 +116,8 @@ export default function Settings() {
   const [taxesOpen, setTaxesOpen] = useState(false);
   const [taxesBusy, setTaxesBusy] = useState(false);
   const [taxesNotice, setTaxesNotice] = useState("");
+  const [deleteTarget, setDeleteTarget] = useState<Member | null>(null);
+  const [deleteConfirmation, setDeleteConfirmation] = useState("");
   useEffect(() => {
     if (!workspace || localMode) {
       setZohoRegion(null);
@@ -371,7 +373,7 @@ export default function Settings() {
       setTaxesBusy(false);
     }
   }
-  async function deleteMember(member: Member) {
+  function openDeleteMember(member: Member) {
     if (
       !workspace ||
       busy ||
@@ -381,12 +383,15 @@ export default function Settings() {
       member.role === "owner"
     )
       return;
-    if (
-      !window.confirm(
-        `Delete ${member.display_name || member.email || "this user"} permanently? Their Zoho credentials and cached Zoho data will also be deleted.`,
-      )
-    )
-      return;
+    setDeleteTarget(member);
+    setDeleteConfirmation("");
+    setError("");
+    setNotice("");
+  }
+  async function deleteMember() {
+    const member = deleteTarget;
+    const memberName = member?.display_name || member?.email || "this user";
+    if (!member || !workspace || !team || deleteConfirmation !== memberName) return;
     setBusy(true);
     setError("");
     setNotice("");
@@ -397,6 +402,8 @@ export default function Settings() {
         json("DELETE"),
       );
       setNotice("User and their Zoho data were deleted.");
+      setDeleteTarget(null);
+      setDeleteConfirmation("");
       await team.reload();
     } catch (failure) {
       setError(message(failure));
@@ -507,6 +514,8 @@ export default function Settings() {
     !localMode &&
     zohoRegion === "in" &&
     (workspace?.role === "owner" || workspace?.role === "salesperson");
+  const deleteTargetName =
+    deleteTarget?.display_name || deleteTarget?.email || "this user";
   return (
     <div className="settings-page">
       <header className="flow-page-header">
@@ -825,7 +834,7 @@ export default function Settings() {
                       type="button"
                       className="team-delete-button"
                       disabled={busy}
-                      onClick={() => void deleteMember(member)}
+                      onClick={() => openDeleteMember(member)}
                     >
                       Delete user
                     </button>
@@ -834,6 +843,93 @@ export default function Settings() {
             </div>
           ))}
         </section>
+      )}
+      {deleteTarget && (
+        <div
+          className="role-config-backdrop member-delete-backdrop"
+          role="presentation"
+          onClick={() => {
+            if (!busy) {
+              setDeleteTarget(null);
+              setDeleteConfirmation("");
+            }
+          }}
+        >
+          <section
+            className="invite-modal member-delete-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="member-delete-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="role-config-heading">
+              <div>
+                <small>PERMANENT USER DELETION</small>
+                <h2 id="member-delete-title">Confirm delete {deleteTargetName}</h2>
+                <p>
+                  All of this user&apos;s workspace data, including open enquiries,
+                  walk-in leads, sessions, and conversation history, will be
+                  transferred to you. Zoho Books/Bigin access, tokens,
+                  credentials, and cached data will be permanently deleted.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close delete confirmation"
+                onClick={() => {
+                  setDeleteTarget(null);
+                  setDeleteConfirmation("");
+                }}
+                disabled={busy}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <form
+              className="settings-form invite-form member-delete-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void deleteMember();
+              }}
+            >
+              <label>
+                Type the exact name below to confirm
+                <strong className="member-delete-exact-name">{deleteTargetName}</strong>
+                <input
+                  value={deleteConfirmation}
+                  onChange={(event) => setDeleteConfirmation(event.target.value)}
+                  autoFocus
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-describedby="member-delete-help"
+                />
+              </label>
+              <p id="member-delete-help" className="member-delete-help">
+                The Delete user button becomes available only when the text matches exactly.
+              </p>
+              <div className="role-config-footer">
+                <button
+                  type="button"
+                  className="button button-quiet"
+                  onClick={() => {
+                    setDeleteTarget(null);
+                    setDeleteConfirmation("");
+                  }}
+                  disabled={busy}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="member-delete-confirm-button"
+                  disabled={busy || deleteConfirmation !== deleteTargetName}
+                >
+                  {busy ? "Deleting…" : "Delete user"}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
       )}
       {inviteOpen && (
         <div
