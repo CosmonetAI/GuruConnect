@@ -333,6 +333,109 @@ def _invoice_can_update(invoice):
         and not _invoice_has_payment(invoice)
 
 
+_UNRESOLVED_INVOICE_STATES = {"creating", "replacing", "void_pending", "uncertain", "cleanup_pending"}
+_VOID_INVOICE_STATUSES = {"void", "cancelled", "canceled"}
+
+
+def _invoice_is_voided(invoice):
+    return str(invoice.get("status") or "").lower() in _VOID_INVOICE_STATUSES
+
+
+async def _fetch_reconciliation_invoice(books_org, row):
+    """Find and verify a Zoho invoice for an unresolved local action."""
+    action_key = str(row.get("action_key") or "")
+    expected_reference = f"GC-{action_key}" if action_key else ""
+    invoice_id = str(row.get("zoho_invoice_id") or "")
+
+    if not invoice_id:
+        if not expected_reference:
+            return None
+        result = await zoho.search_invoices(books_org, expected_reference, page=1, per_page=200)
+        candidates = result.get("invoices", result.get("data", [])) if isinstance(result, dict) else []
+        candidate = next((item for item in candidates
+                          if str(item.get("reference_number") or "") == expected_reference), None)
+        invoice_id = str(candidate.get("invoice_id") or "") if candidate else ""
+        if not invoice_id:
+            return None
+
+    result = await zoho.books_invoice(books_org, invoice_id)
+    invoice = result.get("invoice") or {}
+    if not invoice:
+        return None
+    actual_reference = str(invoice.get("reference_number") or "")
+    # A stored Zoho ID is strong evidence, but an action reference is required
+    # when recovering an invoice discovered by search so another invoice can
+    # never be attached to this local action.
+    if expected_reference and actual_reference and actual_reference != expected_reference:
+        log.warning("dealer_invoice_reconcile_reference_mismatch invoice_id=%s", invoice_id)
+        return None
+    return invoice_id, invoice
+
+
+async def _reconcile_invoice_reference(row, org, dealer):
+    """Reconcile one unresolved local action from Zoho, if it is provable."""
+    if row.get("state") not in _UNRESOLVED_INVOICE_STATES or not row.get("id"):
+        return
+    previous_member = _set_account(row["account_member_id"])
+    try:
+        connection = _account_status(row["account_member_id"])
+        current = await _fetch_reconciliation_invoice(connection["organization_id"], row)
+        if not current:
+            return
+        invoice_id, invoice = current
+        previous_id = str(row.get("previous_zoho_invoice_id") or "")
+
+        if not previous_id:
+            state = "voided" if _invoice_is_voided(invoice) else "active"
+            with require_db() as db:
+                db.execute(text("""update dealer_invoice_references
+                    set zoho_invoice_id=:invoice,state=:state,updated_at=now()
+                    where id=cast(:id as uuid) and state in ('creating','replacing','uncertain','cleanup_pending')"""),
+                           {"invoice": invoice_id, "state": state, "id": str(row["id"])})
+                db.commit()
+            row["zoho_invoice_id"] = invoice_id
+            row["state"] = state
+            log.info("dealer_invoice_reconciled invoice_id=%s state=%s", invoice_id, state)
+            return
+
+        previous_result = await zoho.books_invoice(connection["organization_id"], previous_id)
+        previous_invoice = previous_result.get("invoice") or {}
+        if not previous_invoice:
+            return
+
+        if _invoice_is_voided(invoice):
+            # The replacement was found but is already voided. The previous
+            # invoice remains the usable document if Zoho confirms it exists.
+            state = "failed"
+        elif _invoice_is_voided(previous_invoice):
+            state = "active"
+        else:
+            # Zoho has the replacement, but the old invoice is still active;
+            # keep the safety lock until the void operation is confirmed.
+            state = "void_pending"
+
+        with require_db() as db:
+            if _invoice_is_voided(previous_invoice):
+                db.execute(text("""update dealer_invoice_references set state='voided',updated_at=now()
+                    where organisation_id=cast(:org as uuid) and dealer_id=cast(:dealer as uuid)
+                      and zoho_invoice_id=:previous and state='active'"""),
+                           {"org": org, "dealer": dealer, "previous": previous_id})
+            db.execute(text("""update dealer_invoice_references
+                set zoho_invoice_id=:invoice,state=:state,updated_at=now()
+                where id=cast(:id as uuid) and state in ('replacing','void_pending','uncertain','cleanup_pending')"""),
+                       {"invoice": invoice_id, "state": state, "id": str(row["id"])})
+            db.commit()
+        row["zoho_invoice_id"] = invoice_id
+        row["state"] = state
+        log.info("dealer_invoice_reconciled invoice_id=%s state=%s previous_invoice_id=%s",
+                 invoice_id, state, previous_id)
+    except Exception as error:
+        log.warning("dealer_invoice_reconcile_failed invoice_id=%s exception_type=%s",
+                    row.get("zoho_invoice_id"), type(error).__name__)
+    finally:
+        set_member_id(previous_member)
+
+
 async def _ensure_dealer_contact(org, dealer, mapping, books_org, identity):
     if mapping.get("books_contact_id"):
         return str(mapping["books_contact_id"])
@@ -553,11 +656,13 @@ async def dealer_gst_groups():
 async def dealer_invoices():
     context, org, dealer, mapping = _dealer_access()
     with require_db() as db:
-        rows = [row_dict(row) for row in db.execute(text("""select zoho_invoice_id,account_member_id,
+        rows = [row_dict(row) for row in db.execute(text("""select id,action_key,zoho_invoice_id,account_member_id,
               previous_zoho_invoice_id,state,created_at from dealer_invoice_references
             where organisation_id=cast(:org as uuid) and dealer_id=cast(:dealer as uuid)
               order by created_at desc"""),
             {"org": org, "dealer": dealer}).all()]
+    for row in rows:
+        await _reconcile_invoice_reference(row, org, dealer)
     blocked_updates = {row["previous_zoho_invoice_id"] for row in rows
                        if row["previous_zoho_invoice_id"] and row["state"] in {"creating", "replacing", "void_pending", "uncertain", "cleanup_pending"}}
 

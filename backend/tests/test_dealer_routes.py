@@ -251,6 +251,42 @@ async def test_invoice_list_reports_unresolved_actions_without_invoice_ids(monke
 
 
 @pytest.mark.asyncio
+async def test_invoice_list_reconciles_uncertain_invoice_from_zoho(monkeypatch):
+    action_id = uuid4()
+    action_key = uuid4()
+    writes = []
+
+    class DB:
+        def __enter__(self): return self
+        def __exit__(self, *_args): pass
+        def execute(self, query, params):
+            writes.append((str(query), params))
+            return self
+        def all(self):
+            return [SimpleNamespace(_mapping={
+                "id": action_id, "action_key": action_key, "zoho_invoice_id": "invoice-123",
+                "account_member_id": "account", "previous_zoho_invoice_id": None,
+                "state": "uncertain", "created_at": None,
+            })]
+        def first(self): return None
+        def commit(self): pass
+
+    async def invoice(_org, invoice_id):
+        assert invoice_id == "invoice-123"
+        return {"invoice": {"invoice_id": invoice_id, "reference_number": f"GC-{action_key}", "status": "draft"}}
+
+    monkeypatch.setattr(dealer_routes, "require_db", DB)
+    monkeypatch.setattr(dealer_routes, "_dealer_access", lambda: (None, "org", "dealer", {"account_member_id": "account"}))
+    monkeypatch.setattr(dealer_routes, "_account_status", lambda _account: {"organization_id": "books-org"})
+    monkeypatch.setattr(dealer_routes.zoho, "books_invoice", invoice)
+    result = await dealer_routes.dealer_invoices()
+
+    assert result["unresolved_count"] == 0
+    assert result["items"][0]["state"] == "active"
+    assert any("set zoho_invoice_id=:invoice,state=:state" in sql and params["state"] == "active" for sql, params in writes)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("status,editable,mapped,expected", [
     ("draft", True, True, True),
     ("due", True, True, True),

@@ -694,7 +694,9 @@ def open_voice_session(payload: VoiceSessionIn, request: Request, background_tas
         raise
     except ValueError:
         raise HTTPException(422, 'Phone number or email is required to start a voice session') from None
-    except Exception:
+    except Exception as error:
+        log.error('voice_session_open_failed request_id=%s exception_type=%s',
+                  getattr(request.state, 'request_id', 'unavailable'), type(error).__name__)
         raise HTTPException(503, 'Unable to open voice session') from None
 
 

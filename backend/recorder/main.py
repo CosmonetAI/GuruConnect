@@ -36,6 +36,13 @@ select
     to_regclass('public.profiles') is not null
     and to_regclass('public.organisations') is not null
     and to_regclass('public.members') is not null
+    and to_regclass('public.customers') is not null
+    and to_regclass('public.chat_sessions') is not null
+    and to_regclass('public.chat_messages') is not null
+    and to_regclass('public.chat_recording_chunks') is not null
+    and to_regclass('public.voice_session_notes') is not null
+    and to_regclass('public.conversation_extractions') is not null
+    and to_regclass('public.voice_ai_contexts') is not null
     and to_regclass('public.voice_sales_documents') is not null
     and to_regclass('public.catalogue_index_scopes') is not null
     and to_regclass('public.catalogue_index_snapshots') is not null
@@ -45,7 +52,12 @@ select
     and to_regclass('public.workspace_engine_settings') is not null
     and to_regclass('public.audit_events') is not null
     and exists(select 1 from information_schema.columns where table_schema='public' and table_name='audit_events' and column_name='member_id')
+    and exists(select 1 from information_schema.columns where table_schema='public' and table_name='customers' and column_name='member_id')
+    and exists(select 1 from information_schema.columns where table_schema='public' and table_name='chat_sessions' and column_name='organisation_id')
+    and exists(select 1 from information_schema.columns where table_schema='public' and table_name='chat_sessions' and column_name='member_id')
     and to_regclass('public.transcript_versions') is not null
+    and to_regclass('public.transcript_turns') is not null
+    and to_regclass('public.translations') is not null
     and to_regclass('public.guruconnect_enquiries') is not null
     and to_regclass('public.guruconnect_walkin_visits') is not null
     and to_regclass('public.guruconnect_walkin_history') is not null
