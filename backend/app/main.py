@@ -443,7 +443,7 @@ def _session_enquiry(db, session, enquiry_id=None):
               'email': str(session.get('email') or '').strip().lower(),
               'enquiry': str(enquiry_id) if enquiry_id else None}
     condition = "e.id=cast(:enquiry as uuid)" if enquiry_id else """
-        ((:conversation is not null and e.conversation_id=cast(:conversation as uuid))
+        ((cast(:conversation as uuid) is not null and e.conversation_id=cast(:conversation as uuid))
          or (:phone <> '' and e.phone=:phone)
          or (:email <> '' and lower(coalesce(e.payload->>'email',''))=:email))
     """
@@ -452,7 +452,7 @@ def _session_enquiry(db, session, enquiry_id=None):
         where e.organisation_id=cast(:org as uuid)
           and ({condition})
           and (:admin or e.assigned_to=cast(:member as uuid) or e.owner_id=cast(:member as uuid))
-        order by case when :conversation is not null and e.conversation_id=cast(:conversation as uuid) then 0 else 1 end,
+        order by case when cast(:conversation as uuid) is not null and e.conversation_id=cast(:conversation as uuid) then 0 else 1 end,
                  e.created_at desc limit 1"""), params).mappings().first()
     return dict(row) if row else None
 
