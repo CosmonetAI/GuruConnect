@@ -4,7 +4,7 @@ import { FilePlus2 } from 'lucide-react'
 import { useScopedResource } from '../hooks/useScopedResource'
 import '../styles/dealer.css'
 
-type DealerInvoice = { invoice_id: string; invoice_number?: string; status?: string; date?: string; total?: number; balance?: number }
+type DealerInvoice = { invoice_id: string; invoice_number?: string; status?: string; updated_at?: string; total?: number; balance?: number }
 type InvoiceResponse = { items: DealerInvoice[] }
 type DealerConfig = { account_name?: string; discount_percent?: number; gst_group_id?: string | null }
 type Tax = { tax_id: string; tax_name?: string; tax_display_name?: string; tax_percentage?: number }
@@ -48,7 +48,7 @@ function invoiceChartBuckets(filter: ChartFilter, customFrom: string, customTo: 
   }
   const counts = new Map<string, number>()
   rows.forEach(invoice => {
-    const date = parseInvoiceDate(invoice.date)
+    const date = parseInvoiceDate(invoice.updated_at)
     if (!date || date < start || date > end) return
     const key = grouping === 'month' ? `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}` : isoDate(date)
     counts.set(key, (counts.get(key) || 0) + 1)
@@ -91,7 +91,7 @@ export default function DealerDashboard() {
     </div>
     <div className="dealer-dashboard-insights">
       <section className="dealer-panel dealer-dashboard-chart" aria-busy={invoices.loading}>
-        <div className="dealer-dashboard-section-heading"><div><span className="dealer-kicker">ACTIVITY</span><h2>Invoices created</h2><p>Daily invoice count for the selected period.</p></div>
+        <div className="dealer-dashboard-section-heading"><div><span className="dealer-kicker">ACTIVITY</span><h2>Invoice activity</h2><p>Daily invoice updates for the selected period.</p></div>
           <label className="dealer-chart-filter">Range<select value={chartFilter} onChange={event => setChartFilter(event.target.value as ChartFilter)}><option value="week">Week</option><option value="month">Month</option><option value="year">Year</option><option value="custom">Custom</option></select></label>
         </div>
         {chartFilter === 'custom' && <div className="dealer-custom-range"><label>From<input type="date" value={customFrom} onChange={event => setCustomFrom(event.target.value)} /></label><label>To<input type="date" value={customTo} onChange={event => setCustomTo(event.target.value)} /></label></div>}

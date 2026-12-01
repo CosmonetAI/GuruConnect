@@ -101,7 +101,10 @@ async def test_invoice_links_dealer_customer_in_selected_account_and_records_inv
         assert dealer_routes.get_member_id() == account
         assert org == "books-org"
         assert data["customer_id"] == "contact-123"
-        return {"invoice": {"invoice_id": "invoice-123"}}
+        return {"invoice": {
+            "invoice_id": "invoice-123", "invoice_number": "INV-123", "status": "draft",
+            "date": "2026-12-01", "total": 212.4, "balance": 212.4, "is_editable": True,
+        }}
 
     async def email_invoice(org, invoice_id, data):
         assert dealer_routes.get_member_id() == account
@@ -131,6 +134,8 @@ async def test_invoice_links_dealer_customer_in_selected_account_and_records_inv
         assert result["send_status"] == "accepted"
         assert any("update dealer_account_mappings" in sql and params["contact"] == "contact-123" for sql, params in writes)
         assert any("zoho_invoice_id=:invoice" in sql and params["invoice"] == "invoice-123" for sql, params in writes)
+        assert any(params.get("invoice_number") == "INV-123" and params.get("invoice_total") == Decimal("212.4")
+                   for _sql, params in writes)
         assert dealer_routes.get_member_id() == "original"
     finally:
         dealer_routes.set_member_id(None)
@@ -251,7 +256,7 @@ async def test_invoice_list_reports_unresolved_actions_without_invoice_ids(monke
 
 
 @pytest.mark.asyncio
-async def test_invoice_list_reconciles_uncertain_invoice_from_zoho(monkeypatch):
+async def test_invoice_list_uses_cached_snapshot_without_calling_zoho(monkeypatch):
     action_id = uuid4()
     action_key = uuid4()
     writes = []
@@ -271,9 +276,8 @@ async def test_invoice_list_reconciles_uncertain_invoice_from_zoho(monkeypatch):
         def first(self): return None
         def commit(self): pass
 
-    async def invoice(_org, invoice_id):
-        assert invoice_id == "invoice-123"
-        return {"invoice": {"invoice_id": invoice_id, "reference_number": f"GC-{action_key}", "status": "draft"}}
+    async def invoice(*_args):
+        pytest.fail("the invoice list must not call Zoho")
 
     monkeypatch.setattr(dealer_routes, "require_db", DB)
     monkeypatch.setattr(dealer_routes, "_dealer_access", lambda: (None, "org", "dealer", {"account_member_id": "account"}))
@@ -281,9 +285,9 @@ async def test_invoice_list_reconciles_uncertain_invoice_from_zoho(monkeypatch):
     monkeypatch.setattr(dealer_routes.zoho, "books_invoice", invoice)
     result = await dealer_routes.dealer_invoices()
 
-    assert result["unresolved_count"] == 0
-    assert result["items"][0]["state"] == "active"
-    assert any("set zoho_invoice_id=:invoice,state=:state" in sql and params["state"] == "active" for sql, params in writes)
+    assert result["unresolved_count"] == 1
+    assert result["items"][0]["state"] == "uncertain"
+    assert writes and "select id,action_key" in writes[0][0]
 
 
 @pytest.mark.asyncio
@@ -305,7 +309,9 @@ async def test_invoice_list_only_offers_eligible_updates(monkeypatch, status, ed
         def all(self):
             return [SimpleNamespace(_mapping={
                 "zoho_invoice_id": "123", "account_member_id": "account",
-                "previous_zoho_invoice_id": None, "state": "active", "created_at": None,
+                    "previous_zoho_invoice_id": None, "state": "active", "created_at": None,
+                    "invoice_status": status, "invoice_is_editable": editable,
+                    "invoice_total": 100, "invoice_balance": 100,
             })]
 
     async def invoice(*_args):
@@ -314,7 +320,6 @@ async def test_invoice_list_only_offers_eligible_updates(monkeypatch, status, ed
     monkeypatch.setattr(dealer_routes, "require_db", DB)
     monkeypatch.setattr(dealer_routes, "_dealer_access", lambda: (None, "org", "dealer", {"account_member_id": "account" if mapped else "other"}))
     monkeypatch.setattr(dealer_routes, "_account_status", lambda _account: {"organization_id": "books-org"})
-    monkeypatch.setattr(dealer_routes.zoho, "books_invoice", invoice)
     assert (await dealer_routes.dealer_invoices())["items"][0]["can_update"] is expected
 
 
@@ -401,6 +406,7 @@ async def test_invoice_update_keeps_due_replacement_and_rejects_ineligible(monke
         def execute(self, *_args): return self
         def mappings(self): return self
         def first(self): return {"account_member_id": "account", "state": "active"}
+        def commit(self): pass
 
     async def invoice(*_args):
         return {"invoice": {"status": status, "is_editable": editable}}

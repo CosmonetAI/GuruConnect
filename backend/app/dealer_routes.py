@@ -1,4 +1,3 @@
-import asyncio
 import hashlib
 import json
 import logging
@@ -333,6 +332,82 @@ def _invoice_can_update(invoice):
         and not _invoice_has_payment(invoice)
 
 
+def _invoice_snapshot(invoice, status_override=None):
+    """Return the small provider snapshot needed by the Dealer list/KPIs."""
+    invoice = invoice if isinstance(invoice, dict) else {}
+    total = _decimal_value(invoice.get("total"))
+    balance = _decimal_value(invoice.get("balance"))
+    editable = invoice.get("is_editable")
+    return {
+        "invoice_number": str(invoice.get("invoice_number") or "") or None,
+        "invoice_status": status_override or str(invoice.get("status") or "") or None,
+        "invoice_date": str(invoice.get("date") or invoice.get("invoice_date") or "") or None,
+        "invoice_total": total,
+        "invoice_balance": balance,
+        "invoice_is_editable": bool(editable) if editable is not None else None,
+    }
+
+
+def _creation_invoice_snapshot(invoice, preview):
+    """Complete a create response with values already calculated for the order."""
+    snapshot = dict(invoice) if isinstance(invoice, dict) else {}
+    preview = preview if isinstance(preview, dict) else {}
+    if snapshot.get("total") in (None, "") and preview.get("total") not in (None, ""):
+        snapshot["total"] = preview["total"]
+    if snapshot.get("balance") in (None, "") and snapshot.get("total") not in (None, ""):
+        snapshot["balance"] = snapshot["total"]
+    if snapshot.get("status") in (None, ""):
+        snapshot["status"] = "draft"
+    if snapshot.get("is_editable") is None:
+        snapshot["is_editable"] = True
+    return snapshot
+
+
+def _cache_invoice_reference(reference_id, invoice, status_override=None):
+    """Persist provider figures without overwriting values absent in a partial response."""
+    values = _invoice_snapshot(invoice, status_override)
+    with require_db() as db:
+        db.execute(text("""update dealer_invoice_references set
+                invoice_number=coalesce(:invoice_number,invoice_number),
+                invoice_status=coalesce(:invoice_status,invoice_status),
+                invoice_date=coalesce(cast(:invoice_date as date),invoice_date),
+                invoice_total=coalesce(:invoice_total,invoice_total),
+                invoice_balance=coalesce(:invoice_balance,invoice_balance),
+                invoice_is_editable=coalesce(:invoice_is_editable,invoice_is_editable)
+            where id=cast(:id as uuid)
+              and (invoice_number is distinct from coalesce(:invoice_number,invoice_number)
+                or invoice_status is distinct from coalesce(:invoice_status,invoice_status)
+                or invoice_date is distinct from coalesce(cast(:invoice_date as date),invoice_date)
+                or invoice_total is distinct from coalesce(:invoice_total,invoice_total)
+                or invoice_balance is distinct from coalesce(:invoice_balance,invoice_balance)
+                or invoice_is_editable is distinct from coalesce(:invoice_is_editable,invoice_is_editable))"""),
+            {**values, "id": str(reference_id)})
+        db.commit()
+
+
+def _cache_invoice_by_id(org, dealer, invoice_id, invoice, status_override=None):
+    """Refresh an existing cached invoice only when a real Zoho read occurs."""
+    values = _invoice_snapshot(invoice, status_override)
+    with require_db() as db:
+        db.execute(text("""update dealer_invoice_references set
+                invoice_number=coalesce(:invoice_number,invoice_number),
+                invoice_status=coalesce(:invoice_status,invoice_status),
+                invoice_date=coalesce(cast(:invoice_date as date),invoice_date),
+                invoice_total=coalesce(:invoice_total,invoice_total),
+                invoice_balance=coalesce(:invoice_balance,invoice_balance),
+                invoice_is_editable=coalesce(:invoice_is_editable,invoice_is_editable)
+            where organisation_id=cast(:org as uuid) and dealer_id=cast(:dealer as uuid)
+              and zoho_invoice_id=:invoice
+              and (invoice_number is distinct from coalesce(:invoice_number,invoice_number)
+                or invoice_status is distinct from coalesce(:invoice_status,invoice_status)
+                or invoice_date is distinct from coalesce(cast(:invoice_date as date),invoice_date)
+                or invoice_total is distinct from coalesce(:invoice_total,invoice_total)
+                or invoice_balance is distinct from coalesce(:invoice_balance,invoice_balance)
+                or invoice_is_editable is distinct from coalesce(:invoice_is_editable,invoice_is_editable))"""),
+            {**values, "org": org, "dealer": dealer, "invoice": str(invoice_id)})
+        db.commit()
+
+
 _UNRESOLVED_INVOICE_STATES = {"creating", "replacing", "void_pending", "uncertain", "cleanup_pending"}
 _VOID_INVOICE_STATUSES = {"void", "cancelled", "canceled"}
 
@@ -393,6 +468,7 @@ async def _reconcile_invoice_reference(row, org, dealer):
                     where id=cast(:id as uuid) and state in ('creating','replacing','uncertain','cleanup_pending')"""),
                            {"invoice": invoice_id, "state": state, "id": str(row["id"])})
                 db.commit()
+            _cache_invoice_reference(row["id"], invoice)
             row["zoho_invoice_id"] = invoice_id
             row["state"] = state
             log.info("dealer_invoice_reconciled invoice_id=%s state=%s", invoice_id, state)
@@ -416,7 +492,7 @@ async def _reconcile_invoice_reference(row, org, dealer):
 
         with require_db() as db:
             if _invoice_is_voided(previous_invoice):
-                db.execute(text("""update dealer_invoice_references set state='voided',updated_at=now()
+                db.execute(text("""update dealer_invoice_references set state='voided',invoice_status='void',invoice_balance=0,updated_at=now()
                     where organisation_id=cast(:org as uuid) and dealer_id=cast(:dealer as uuid)
                       and zoho_invoice_id=:previous and state='active'"""),
                            {"org": org, "dealer": dealer, "previous": previous_id})
@@ -425,6 +501,7 @@ async def _reconcile_invoice_reference(row, org, dealer):
                 where id=cast(:id as uuid) and state in ('replacing','void_pending','uncertain','cleanup_pending')"""),
                        {"invoice": invoice_id, "state": state, "id": str(row["id"])})
             db.commit()
+        _cache_invoice_reference(row["id"], invoice)
         row["zoho_invoice_id"] = invoice_id
         row["state"] = state
         log.info("dealer_invoice_reconciled invoice_id=%s state=%s previous_invoice_id=%s",
@@ -548,7 +625,7 @@ async def _create_and_record(org, dealer, mapping, cart, previous_invoice_id=Non
                 db.commit()
             log.error("dealer_invoice_action_uncertain action_id=%s exception_type=%s", action["id"], type(error).__name__)
             raise HTTPException(502, "Zoho invoice creation could not be confirmed. The action is locked to prevent a duplicate invoice.") from error
-        invoice = response.get("invoice") or {}
+        invoice = _creation_invoice_snapshot(response.get("invoice") or {}, preview)
         invoice_id = str(invoice.get("invoice_id") or "")
         if not invoice_id:
             with require_db() as db:
@@ -561,6 +638,7 @@ async def _create_and_record(org, dealer, mapping, cart, previous_invoice_id=Non
                 where id=cast(:id as uuid)"""),
                 {"invoice": invoice_id, "state": "void_pending" if previous_invoice_id else "active", "id": str(action["id"])})
             db.commit()
+        _cache_invoice_reference(action["id"], invoice)
         if previous_invoice_id:
             try:
                 await zoho.void_invoice(connection["organization_id"], previous_invoice_id)
@@ -582,7 +660,7 @@ async def _create_and_record(org, dealer, mapping, cart, previous_invoice_id=Non
                     db.commit()
                 raise HTTPException(502, "Zoho could not void the previous invoice. The replacement was removed; the previous invoice remains active.")
             with require_db() as db:
-                db.execute(text("""update dealer_invoice_references set state='voided',updated_at=now()
+                db.execute(text("""update dealer_invoice_references set state='voided',invoice_status='void',invoice_balance=0,updated_at=now()
                     where organisation_id=cast(:org as uuid) and dealer_id=cast(:dealer as uuid)
                       and zoho_invoice_id=:previous"""), {"org": org, "dealer": dealer, "previous": previous_invoice_id})
                 db.execute(text("update dealer_invoice_references set state='active',updated_at=now() where id=cast(:id as uuid)"),
@@ -595,6 +673,7 @@ async def _create_and_record(org, dealer, mapping, cart, previous_invoice_id=Non
             send_status = "accepted"
             try:
                 await zoho.send_invoice(connection["organization_id"], invoice_id)
+                _cache_invoice_reference(action["id"], invoice, status_override="sent")
             except Exception as error:
                 send_status = "failed"
                 log.warning("dealer_invoice_send_status_failed invoice_id=%s exception_type=%s", invoice_id, type(error).__name__)
@@ -654,49 +733,42 @@ async def dealer_gst_groups():
 
 @router.get("/api/dealer/invoices")
 async def dealer_invoices():
-    context, org, dealer, mapping = _dealer_access()
+    _, org, dealer, mapping = _dealer_access()
     with require_db() as db:
         rows = [row_dict(row) for row in db.execute(text("""select id,action_key,zoho_invoice_id,account_member_id,
-              previous_zoho_invoice_id,state,created_at from dealer_invoice_references
+              previous_zoho_invoice_id,state,invoice_number,invoice_status,invoice_date,
+              invoice_total,invoice_balance,invoice_is_editable,created_at,updated_at
+              from dealer_invoice_references
             where organisation_id=cast(:org as uuid) and dealer_id=cast(:dealer as uuid)
-              order by created_at desc"""),
+              order by updated_at desc"""),
             {"org": org, "dealer": dealer}).all()]
-    for row in rows:
-        await _reconcile_invoice_reference(row, org, dealer)
     blocked_updates = {row["previous_zoho_invoice_id"] for row in rows
                        if row["previous_zoho_invoice_id"] and row["state"] in {"creating", "replacing", "void_pending", "uncertain", "cleanup_pending"}}
-
-    # Refresh the provider-backed details concurrently. The old sequential
-    # loop made page load time grow with every invoice and exceeded the
-    # browser's read deadline on the deployed service.
-    semaphore = asyncio.Semaphore(4)
-
-    async def refresh_invoice(row):
+    # This is intentionally a Supabase-only read. Provider-backed data is
+    # refreshed by the detail/edit/download routes, then written back here.
+    invoices = []
+    for row in rows:
         if not row["zoho_invoice_id"]:
-            return None
-        async with semaphore:
-            previous = _set_account(row["account_member_id"])
-            try:
-                connection = _account_status(row["account_member_id"])
-                result = await zoho.books_invoice(connection["organization_id"], row["zoho_invoice_id"])
-                invoice = result.get("invoice") or {}
-                return {"invoice_id": row["zoho_invoice_id"], "invoice_number": invoice.get("invoice_number"),
-                        "status": invoice.get("status"), "date": invoice.get("date"),
-                        "total": invoice.get("total"), "balance": invoice.get("balance"),
-                        "state": row["state"], "previous_invoice_id": row["previous_zoho_invoice_id"],
-                        "can_update": _invoice_can_update(invoice) and row["state"] == "active"
-                        and str(row["account_member_id"]) == str(mapping["account_member_id"])
-                        and row["zoho_invoice_id"] not in blocked_updates}
-            except Exception as error:
-                log.warning("dealer_invoice_refresh_failed invoice_id=%s exception_type=%s",
-                            row["zoho_invoice_id"], type(error).__name__)
-                return {"invoice_id": row["zoho_invoice_id"], "state": row["state"],
-                        "status": "Unavailable", "can_update": False}
-            finally:
-                set_member_id(previous)
-
-    invoices = [invoice for invoice in await asyncio.gather(*(refresh_invoice(row) for row in rows))
-                if invoice is not None]
+            continue
+        cached_invoice = {
+            "status": row.get("invoice_status"),
+            "total": row.get("invoice_total"),
+            "balance": row.get("invoice_balance"),
+            "is_editable": row.get("invoice_is_editable", True),
+        }
+        invoices.append({
+            "invoice_id": row["zoho_invoice_id"],
+            "invoice_number": row.get("invoice_number"),
+            "status": row.get("invoice_status") or ("Reconciliation required" if row["state"] in _UNRESOLVED_INVOICE_STATES else "Unavailable"),
+            "updated_at": row.get("updated_at"),
+            "total": row.get("invoice_total"),
+            "balance": row.get("invoice_balance"),
+            "state": row["state"],
+            "previous_invoice_id": row["previous_zoho_invoice_id"],
+            "can_update": _invoice_can_update(cached_invoice) and row["state"] == "active"
+                and str(row["account_member_id"]) == str(mapping["account_member_id"])
+                and row["zoho_invoice_id"] not in blocked_updates,
+        })
     unresolved = sum(1 for row in rows if row["state"] in {"creating", "replacing", "void_pending", "uncertain", "cleanup_pending"})
     return {"items": invoices, "unresolved_count": unresolved}
 
@@ -715,7 +787,9 @@ async def dealer_invoice_detail(invoice_id: str):
     try:
         status = _account_status(row[0])
         result = await zoho.books_invoice(status["organization_id"], invoice_id)
-        return {"invoice": result.get("invoice") or {}}
+        invoice = result.get("invoice") or {}
+        _cache_invoice_by_id(org, dealer, invoice_id, invoice)
+        return {"invoice": invoice}
     finally:
         set_member_id(previous)
 
@@ -755,6 +829,7 @@ async def replace_dealer_invoice(invoice_id: str, cart: DealerCart):
         status = _account_status(mapping["account_member_id"])
         detail = await zoho.books_invoice(status["organization_id"], invoice_id)
         invoice = detail.get("invoice") or {}
+        _cache_invoice_by_id(org, dealer, invoice_id, invoice)
         invoice_status = str(invoice.get("status") or "").lower()
         if not _invoice_can_update(invoice):
             raise HTTPException(409, "Only editable unpaid Draft, Sent, Due, or Overdue invoices can be updated")
@@ -803,6 +878,7 @@ async def replace_dealer_invoice(invoice_id: str, cart: DealerCart):
                 db.execute(text("update dealer_invoice_references set state='active',updated_at=now() where id=cast(:id as uuid)"),
                            {"id": str(action["id"])})
                 db.commit()
+            _cache_invoice_by_id(org, dealer, invoice_id, result.get("invoice") or latest)
             result = {"invoice_id": invoice_id, "preview": preview}
             return _attach_dealer_invoice_to_pipeline(result, org, dealer, mapping, cart, invoice_id)
         result = await _create_and_record(org, dealer, mapping, cart, invoice_id)
@@ -824,6 +900,8 @@ async def dealer_invoice_pdf(invoice_id: str):
     previous = _set_account(row[0])
     try:
         status = _account_status(row[0])
+        detail = await zoho.books_invoice(status["organization_id"], invoice_id)
+        _cache_invoice_by_id(org, dealer, invoice_id, detail.get("invoice") or {})
         content = await zoho.download_sales_document(status["organization_id"], "invoice", invoice_id)
         return Response(content, media_type="application/pdf",
                         headers={"Content-Disposition": f'attachment; filename="invoice-{invoice_id}.pdf"'})

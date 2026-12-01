@@ -32,7 +32,7 @@ Full end-to-end Dealer role implementation with account mapping, Dealer workspac
 
 **Invoices**
 - Lists all previously generated invoices
-- Fetches live status/details from Zoho Books using stored invoice IDs
+- Loads cached invoice summaries from Supabase; detail, edit, and PDF download reads refresh from Zoho Books
 - Update Invoice available only for Due invoices with `is_editable: true`
 - Update Invoice → prefilled cart → new invoice + old invoice voided
 - Both invoices retained in listing with respective statuses
@@ -57,7 +57,7 @@ Full end-to-end Dealer role implementation with account mapping, Dealer workspac
 - API calls use Dealer's mapped Owner/Sales Rep credentials
 
 ### 6. Invoice Tracking and Idempotency
-- Only Zoho invoice IDs stored (not full invoice payloads)
+- Stores Zoho invoice IDs plus the lightweight list snapshot (number, status, date, total, balance, and editability)
 - `dealer_invoice_references` table tracks:
   - `action_key`: UUID for idempotent resubmit detection
   - `request_hash`: SHA256 of cart JSON for duplicate prevention
