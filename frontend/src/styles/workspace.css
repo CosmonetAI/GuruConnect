@@ -775,10 +775,12 @@ input:not([type=checkbox]), textarea, select { max-width: 100%; min-width: 0; }
 .invite-modal { width: min(560px, 100%); max-height: min(720px, 92vh); overflow: auto; border: 1px solid #dbe6f2; border-radius: 18px; background: #fff; box-shadow: 0 24px 80px rgba(13, 37, 67, .24); }
 .invite-form { gap: 16px; padding: 22px 26px 26px; }
 .member-delete-modal { width: min(620px, 100%); }
-.member-delete-form label { gap: 9px; }
+.member-delete-form { gap: 13px; margin: 0; padding: 19px 26px 0; }
+.member-delete-form label { gap: 8px; }
 .member-delete-exact-name { display: block; padding: 10px 12px; border: 1px solid #f0b8b1; border-radius: 9px; color: #8f2119; background: #fff5f4; font-weight: 800; }
 .member-delete-form input { font-family: inherit; }
 .member-delete-help { margin: -4px 0 0; color: #71839b; font-size: 12px; }
+.member-delete-form .role-config-footer { margin: 2px -26px 0; padding: 12px 26px 14px; }
 .member-delete-confirm-button { border: 1px solid #b42318; border-radius: 8px; padding: 9px 13px; color: #fff; background: #b42318; font: inherit; font-size: 12px; font-weight: 750; cursor: pointer; }
 .member-delete-confirm-button:hover:not(:disabled) { background: #912018; }
 .member-delete-confirm-button:disabled { cursor: not-allowed; opacity: .45; }

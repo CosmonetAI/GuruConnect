@@ -520,7 +520,16 @@ async def delete_member(user_id: UUID, request: Request, context: Workspace = De
             fail("membership_change_denied", 403)
         if await one(connection, "select 1 from members where user_id=%s and organisation_id<>%s limit 1", (user_id, context.id)):
             fail("member_in_other_workspace", 409, "Remove this member from their other workspaces before deleting their Auth account")
-        # Delete the member's Zoho credentials and all Zoho Books/Bigin cache.
+        member_role = member["role"]
+
+        # Only owners and salespersons should hold Zoho credentials. Any
+        # cleanup below is member-scoped local cleanup; deleting a Dealer must
+        # never call a Zoho delete API, so the actual invoice remains safe in
+        # the connected salesperson's Zoho Books account.
+
+        # Remove only member-scoped local credentials/cache. These rows should
+        # not exist for Dealers or Receptionists, but cleaning stale rows here
+        # keeps Auth deletion successful without touching Zoho documents.
         await connection.execute("delete from zoho_pipeline_records where organisation_id=%s and member_id=%s", (context.id, user_id))
         await connection.execute("delete from zoho_pipeline_sync where organisation_id=%s and member_id=%s", (context.id, user_id))
         await connection.execute("delete from zoho_recent_records where organisation_id=%s and member_id=%s", (context.id, user_id))
@@ -528,12 +537,41 @@ async def delete_member(user_id: UUID, request: Request, context: Workspace = De
         await connection.execute("update catalogue_index_scopes set active_snapshot_id=null where organisation_id=%s and member_id=%s", (context.id, user_id))
         await connection.execute("delete from catalogue_index_scopes where organisation_id=%s and member_id=%s", (context.id, user_id))
 
-        # Dealer invoice pointers are not lead data. Remove references owned
-        # by a deleted Dealer, and move account ownership to the workspace
-        # owner when the departing member was the connected account.
-        await connection.execute("delete from dealer_invoice_references where organisation_id=%s and dealer_id=%s", (context.id, user_id))
-        await connection.execute("update dealer_invoice_references set account_member_id=%s where organisation_id=%s and account_member_id=%s", (owner_id, context.id, user_id))
-        await connection.execute("update dealer_account_mappings set account_member_id=%s where organisation_id=%s and account_member_id=%s", (owner_id, context.id, user_id))
+        if member_role == "salesperson":
+            # Dealers attached to this salesperson fall back to the Owner's
+            # Zoho account. Remove invoice snapshots tied to the departing
+            # account first, then reset Dealer defaults so stale contact/tax
+            # IDs from the old Zoho account are never reused.
+            await connection.execute("delete from dealer_invoice_references where organisation_id=%s and account_member_id=%s", (context.id, user_id))
+            await connection.execute("""
+                update dealer_account_mappings
+                set account_member_id=%s, books_contact_id='', discount_percent=0,
+                    gst_group_id=null, updated_at=now()
+                where organisation_id=%s and account_member_id=%s
+            """, (owner_id, context.id, user_id))
+            # Receptionists create the enquiry, but auto-assignment makes the
+            # salesperson the operational assignee. Move that assignment to
+            # the Owner when the salesperson is removed so the FK remains
+            # valid and the enquiry stays in the sales queue.
+            await connection.execute("update guruconnect_enquiries set assigned_to=%s where organisation_id=%s and assigned_to=%s", (owner_id, context.id, user_id))
+
+        else:
+            # Dealer and Receptionist rows should never be account members,
+            # but repair any legacy pointer instead of allowing a member FK to
+            # block deletion. Dealer-owned invoice references are removed in
+            # the branch below; other references safely move to Owner.
+            await connection.execute("update dealer_invoice_references set account_member_id=%s where organisation_id=%s and account_member_id=%s", (owner_id, context.id, user_id))
+            await connection.execute("""
+                update dealer_account_mappings
+                set account_member_id=%s, books_contact_id='', discount_percent=0,
+                    gst_group_id=null, updated_at=now()
+                where organisation_id=%s and account_member_id=%s
+            """, (owner_id, context.id, user_id))
+
+        if member_role == "dealer":
+            # These are local pointers owned by the deleted Dealer. The Zoho
+            # invoice itself is deliberately untouched and remains in Zoho.
+            await connection.execute("delete from dealer_invoice_references where organisation_id=%s and dealer_id=%s", (context.id, user_id))
 
         # Preserve ordinary workspace history under the owner while removing all
         # foreign-key references that would block Auth account deletion.
@@ -545,6 +583,9 @@ async def delete_member(user_id: UUID, request: Request, context: Workspace = De
         await connection.execute("update guruconnect_walkin_recordings set owner_id=%s where organisation_id=%s and owner_id=%s", (owner_id, context.id, user_id))
         await connection.execute("update guruconnect_missed_visitors set member_id=%s, registered_by=case when registered_by=%s then %s else registered_by end, assigned_agent_id=case when assigned_agent_id=%s then %s else assigned_agent_id end where organisation_id=%s and (member_id=%s or registered_by=%s or assigned_agent_id=%s)", (owner_id, user_id, owner_id, user_id, owner_id, context.id, user_id, user_id, user_id))
         await connection.execute("update guruconnect_followup_email_deliveries set member_id=%s where organisation_id=%s and member_id=%s", (owner_id, context.id, user_id))
+        # Keep the existing auto-assigned salesperson on receptionist-created
+        # enquiries. The owner transfer only prevents the deleted member's FK
+        # from blocking deletion; assigned_to remains unchanged.
         await connection.execute("update guruconnect_enquiries set owner_id=%s, assigned_to=case when assigned_to=%s then %s else assigned_to end where organisation_id=%s and owner_id=%s", (owner_id, user_id, owner_id, context.id, user_id))
         await connection.execute("update customers set owner_id=%s, member_id=case when member_id=%s then %s else member_id end where organisation_id=%s and owner_id=%s", (owner_id, user_id, owner_id, context.id, user_id))
         await connection.execute("update chat_sessions set member_id=%s where organisation_id=%s and member_id=%s", (owner_id, context.id, user_id))

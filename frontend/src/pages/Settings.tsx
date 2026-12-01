@@ -391,7 +391,8 @@ export default function Settings() {
   async function deleteMember() {
     const member = deleteTarget;
     const memberName = member?.display_name || member?.email || "this user";
-    if (!member || !workspace || !team || deleteConfirmation !== memberName) return;
+    const confirmationPhrase = `Delete User ${memberName}`;
+    if (!member || !workspace || !team || deleteConfirmation.trim().toLowerCase() !== confirmationPhrase.toLowerCase()) return;
     setBusy(true);
     setError("");
     setNotice("");
@@ -401,7 +402,11 @@ export default function Settings() {
         workspace.id,
         json("DELETE"),
       );
-      setNotice("User and their Zoho data were deleted.");
+      setNotice(
+        member.role === "salesperson"
+          ? "User and their Zoho data were deleted. Assigned Dealers now use Owner defaults."
+          : "User was deleted. Workspace records were retained and reassigned.",
+      );
       setDeleteTarget(null);
       setDeleteConfirmation("");
       await team.reload();
@@ -516,6 +521,7 @@ export default function Settings() {
     (workspace?.role === "owner" || workspace?.role === "salesperson");
   const deleteTargetName =
     deleteTarget?.display_name || deleteTarget?.email || "this user";
+  const deleteConfirmationPhrase = `Delete User ${deleteTargetName}`;
   return (
     <div className="settings-page">
       <header className="flow-page-header">
@@ -836,7 +842,7 @@ export default function Settings() {
                       disabled={busy}
                       onClick={() => openDeleteMember(member)}
                     >
-                      Delete user
+                      Delete User
                     </button>
                   )}
               </div>
@@ -866,12 +872,14 @@ export default function Settings() {
               <div>
                 <small>PERMANENT USER DELETION</small>
                 <h2 id="member-delete-title">Confirm delete {deleteTargetName}</h2>
-                <p>
-                  All of this user&apos;s workspace data, including open enquiries,
-                  walk-in leads, sessions, and conversation history, will be
-                  transferred to you. Zoho Books/Bigin access, tokens,
-                  credentials, and cached data will be permanently deleted.
-                </p>
+                {deleteTarget?.role === "salesperson" && (
+                  <p>
+                    All of this user&apos;s workspace data, including open enquiries,
+                    walk-in leads, sessions, and conversation history, will be
+                    transferred to you. Zoho Books/Bigin access, tokens,
+                    credentials, and cached data will be permanently deleted.
+                  </p>
+                )}
               </div>
               <button
                 type="button"
@@ -893,11 +901,12 @@ export default function Settings() {
               }}
             >
               <label>
-                Type the exact name below to confirm
-                <strong className="member-delete-exact-name">{deleteTargetName}</strong>
+                Type the confirmation phrase below
+                <strong className="member-delete-exact-name">{deleteConfirmationPhrase}</strong>
                 <input
                   value={deleteConfirmation}
                   onChange={(event) => setDeleteConfirmation(event.target.value)}
+                  placeholder={deleteConfirmationPhrase}
                   autoFocus
                   autoComplete="off"
                   spellCheck={false}
@@ -905,7 +914,7 @@ export default function Settings() {
                 />
               </label>
               <p id="member-delete-help" className="member-delete-help">
-                The Delete user button becomes available only when the text matches exactly.
+                The Delete User button becomes available only when the phrase matches.
               </p>
               <div className="role-config-footer">
                 <button
@@ -922,9 +931,9 @@ export default function Settings() {
                 <button
                   type="submit"
                   className="member-delete-confirm-button"
-                  disabled={busy || deleteConfirmation !== deleteTargetName}
+                  disabled={busy || deleteConfirmation.trim().toLowerCase() !== deleteConfirmationPhrase.toLowerCase()}
                 >
-                  {busy ? "Deleting…" : "Delete user"}
+                  {busy ? "Deleting…" : "Delete User"}
                 </button>
               </div>
             </form>
