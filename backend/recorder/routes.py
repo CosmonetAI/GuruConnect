@@ -513,6 +513,10 @@ async def delete_member(user_id: UUID, request: Request, context: Workspace = De
         # makes the linked conversation FKs deferrable so leads, sessions, and
         # recordings can change owner together before the member is removed.
         await connection.execute("set constraints all deferred")
+        # Conversation identity is immutable during normal application writes,
+        # but a permanent member deletion is the controlled ownership-transfer
+        # path for preserving that member's conversation history.
+        await connection.execute("set local recorder.allow_conversation_owner_transfer='on'")
         member = await one(connection, "select role from members where organisation_id=%s and user_id=%s for update", (context.id, user_id))
         if not member:
             fail("member_not_found", 404)
@@ -587,7 +591,30 @@ async def delete_member(user_id: UUID, request: Request, context: Workspace = De
         # enquiries. The owner transfer only prevents the deleted member's FK
         # from blocking deletion; assigned_to remains unchanged.
         await connection.execute("update guruconnect_enquiries set owner_id=%s, assigned_to=case when assigned_to=%s then %s else assigned_to end where organisation_id=%s and owner_id=%s", (owner_id, user_id, owner_id, context.id, user_id))
-        await connection.execute("update customers set owner_id=%s, member_id=case when member_id=%s then %s else member_id end where organisation_id=%s and owner_id=%s", (owner_id, user_id, owner_id, context.id, user_id))
+        # Customer identity indexes are scoped by owner. Preserve all customer
+        # rows while avoiding a 23505 when the departing member and Owner have
+        # the same normalized email/phone: raw email/phone remain available,
+        # but the conflicting lookup key is cleared for the transferred copy.
+        await connection.execute("""
+            update customers c
+            set owner_id=%s,
+                normalized_email=case when c.normalized_email is not null and exists (
+                    select 1 from customers existing
+                    where existing.organisation_id=c.organisation_id
+                      and existing.owner_id=%s and existing.deleted_at is null
+                      and existing.id<>c.id
+                      and existing.normalized_email=c.normalized_email
+                ) then null else c.normalized_email end,
+                normalized_phone=case when c.normalized_phone is not null and exists (
+                    select 1 from customers existing
+                    where existing.organisation_id=c.organisation_id
+                      and existing.owner_id=%s and existing.deleted_at is null
+                      and existing.id<>c.id
+                      and existing.normalized_phone=c.normalized_phone
+                ) then null else c.normalized_phone end,
+                member_id=case when member_id=%s then %s else member_id end
+            where c.organisation_id=%s and c.owner_id=%s
+        """, (owner_id, owner_id, owner_id, user_id, owner_id, context.id, user_id))
         await connection.execute("update chat_sessions set member_id=%s where organisation_id=%s and member_id=%s", (owner_id, context.id, user_id))
         await connection.execute("update voice_sales_documents set member_id=%s where organisation_id=%s and member_id=%s", (owner_id, context.id, user_id))
         await connection.execute("update conversations set owner_id=%s where organisation_id=%s and owner_id=%s", (owner_id, context.id, user_id))

@@ -99,6 +99,7 @@ async def test_member_deletion_flow_completes_for_each_non_owner_role(monkeypatc
         assert any("delete from dealer_invoice_references" in sql and "account_member_id" in sql for sql in statements)
         assert any("update dealer_account_mappings" in sql and "books_contact_id=''" in sql for sql in statements)
         assert any("update guruconnect_enquiries set assigned_to" in sql for sql in statements)
+        assert any("normalized_email" in sql and "normalized_phone" in sql for sql in statements)
     elif role == "dealer":
         assert any("delete from dealer_invoice_references" in sql and "dealer_id" in sql for sql in statements)
         assert not any("update guruconnect_enquiries set assigned_to" in sql for sql in statements)
