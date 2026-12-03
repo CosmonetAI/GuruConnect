@@ -491,7 +491,7 @@
 
 .walkin-section-heading {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) minmax(460px, 560px);
+  grid-template-columns: auto minmax(0, 1fr) minmax(460px, 560px) auto;
   align-items: flex-start;
   gap: 11px;
   margin-bottom: 16px;
@@ -552,8 +552,17 @@
 .walkin-registration-recorder .recorder-controls {
   width: 100%;
   margin: 0;
+  align-items: center;
+  gap: 8px;
   justify-content: flex-end;
   flex-wrap: nowrap;
+}
+
+@media (min-width: 761px) {
+  .walkin-registration-recorder,
+  .walkin-registration-close {
+    align-self: center;
+  }
 }
 
 .walkin-registration-recorder .recording-consent {
@@ -696,6 +705,7 @@
   gap: 10px;
   margin-top: 20px;
 }
+.walkin-form-actions-mobile { display: none; }
 .walkin-form-actions > .connected-recorder { flex: 0 0 auto; min-width: 0; }
 .walkin-form-actions > .connected-recorder .session-recording-container { padding: 0; border: 0; box-shadow: none; background: transparent; }
 .walkin-form-actions > .connected-recorder .recorder-panel { display: flex; align-items: center; min-height: 0; padding: 0; border: 0; background: transparent; }
@@ -1276,3 +1286,203 @@
 .voice-confidence.high { color: #15803d; }
 @media (max-width: 640px) { .voice-suggestion-actions .walkin-button { flex: 1 1 100%; } }
 .walkin-ai-badge { margin-left: 6px; padding: 1px 6px; border-radius: 999px; background: #e0ecff; color: #1d4ed8; font-size: 11px; font-weight: 600; }
+
+/* On phones, keep the app/page fixed and make only the registration card
+   scroll. The registration heading and any live recording/transcription
+   area stay together at the top of that scroll region. */
+@media (max-width: 760px) {
+  .app-content:has(.walkin-form) {
+    height: calc(100dvh - 68px);
+    min-height: 0;
+    padding-bottom: 0;
+    overflow: hidden;
+  }
+
+  .walkin-page:has(> .walkin-form) {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    /* Let the form be the sticky header's scrolling ancestor. */
+    overflow: visible;
+  }
+
+  .walkin-page:not(.is-embedded):has(> .walkin-form) {
+    /* The app topbar is 66px and app-content reserves 78px above the page. */
+    height: calc(100dvh - 144px);
+  }
+
+  .walkin-page:has(> .walkin-form) > .walkin-header {
+    flex: 0 0 auto;
+  }
+
+  .walkin-page:has(> .walkin-form) > .walkin-form {
+    flex: 1 1 0;
+    height: 0;
+    min-height: 0;
+    margin-bottom: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .walkin-form > section:first-child {
+    flex: 0 0 auto;
+    min-height: 0;
+  }
+
+  .walkin-form-scroll {
+    flex: 1 1 0;
+    min-height: 0;
+    padding-top: 10px;
+    padding-bottom: 86px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .walkin-registration-sticky {
+    position: static;
+    z-index: auto;
+    margin: -14px -14px 0;
+    padding: 0 14px 1px;
+    border-radius: var(--radius-md) var(--radius-md) 0 0;
+    background: #fff;
+    box-shadow: 0 10px 18px -16px rgba(15, 35, 65, .45);
+  }
+
+  .walkin-registration-sticky .walkin-section-heading {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: 11px;
+    row-gap: 2px;
+    position: relative;
+    margin-bottom: 16px;
+    padding: 12px 0 13px;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .walkin-registration-sticky .walkin-section-heading > span {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .walkin-registration-sticky .walkin-section-heading > div:not(.walkin-registration-recorder) {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .walkin-registration-close {
+    position: absolute;
+    top: 10px;
+    right: 0;
+  }
+
+  .mobile-registration-modal-body .walkin-registration-close {
+    display: none;
+  }
+
+  .mobile-registration-modal-body .walkin-registration-sticky {
+    margin: -16px -14px 0;
+    padding-right: 14px;
+    padding-left: 14px;
+    border-radius: 0;
+  }
+
+  .walkin-registration-recorder .recorder-controls {
+    justify-content: flex-end;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .walkin-registration-recorder {
+    grid-column: 2;
+    grid-row: 2;
+    width: 100%;
+    flex: 0 0 auto;
+    margin-left: 0;
+  }
+
+  .walkin-registration-sticky:has(.recorder-panel:not(.is-recording):not(.has-clip) .session-action-button) .walkin-section-heading {
+    margin-bottom: 4px;
+    padding-bottom: 4px;
+  }
+
+  .walkin-form:has(.walkin-registration-recorder .recorder-panel:not(.is-recording):not(.has-clip) .session-action-button) .walkin-form-scroll {
+    padding-top: 10px;
+  }
+
+  .walkin-registration-recorder .registration-saved-audio {
+    flex: 1 0 100%;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .walkin-registration-recorder .registration-saved-audio .progressive-playback {
+    min-width: 0;
+  }
+
+  .walkin-registration-recorder .registration-saved-audio .progressive-playback > .button {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .walkin-page:has(> .walkin-form) > .walkin-form-actions-mobile {
+    position: fixed;
+    z-index: 900;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    display: flex;
+    flex-direction: row;
+    align-items: stretch;
+    gap: 8px;
+    margin: 0;
+    padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+    border-top: 1px solid #dbe5f0;
+    background: rgba(255, 255, 255, .98);
+    box-shadow: 0 -10px 24px rgba(15, 35, 65, .12);
+  }
+
+  .walkin-page:has(> .walkin-form) > .walkin-form-actions-mobile .walkin-button {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+    margin: 0;
+  }
+
+  .walkin-form-actions-desktop {
+    display: none;
+  }
+
+  .walkin-form-actions-mobile {
+    display: flex;
+  }
+
+}
+
+.walkin-registration-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  min-height: 34px;
+  flex: 0 0 auto;
+  padding: 0;
+  border: 1px solid #d5e2ef;
+  border-radius: 9px;
+  background: #f1f6fc;
+  color: #35618f;
+  cursor: pointer;
+}
+
+.walkin-registration-close:hover {
+  border-color: #a8c8ee;
+  background: #eaf3ff;
+}

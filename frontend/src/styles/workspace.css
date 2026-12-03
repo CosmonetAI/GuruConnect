@@ -71,7 +71,7 @@ input:not([type=checkbox]), textarea, select { max-width: 100%; min-width: 0; }
 @media (max-width: 768px) {
   .app-root:has(.enquiries-header-actions) .flow-page-header {
     min-height: 0;
-    margin-bottom: 24px;
+    margin-bottom: 12px;
   }
 
   .app-root:has(.enquiries-header-actions) .flow-page-header > div:first-child {
@@ -88,6 +88,8 @@ input:not([type=checkbox]), textarea, select { max-width: 100%; min-width: 0; }
     position: static;
     width: 100%;
     margin-top: 0;
+    padding-top: 18px;
+    gap: 8px;
   }
 }
 
@@ -1391,5 +1393,59 @@ input:not([type=checkbox]), textarea, select { max-width: 100%; min-width: 0; }
   .zoho-feedback-scope .setup-status > small {
     white-space: normal;
     line-height: 1.35;
+  }
+}
+
+/* One desktop header contract for every workspace route. Keep this final so
+   route-specific styles (Zoho, Dealer, Sessions, and Analytics) cannot make
+   their fixed header taller than the Enquiries header. Mobile keeps its own
+   compact header rules above. */
+@media (min-width: 769px) {
+  .app-root::before,
+  .app-root:has(.analytics-page)::before,
+  .app-root:has(.zoho-feedback-scope)::before,
+  .app-root:has(.dealer-page)::before,
+  .app-root:has(.enquiries-header-actions)::before,
+  .app-root:has(.pipelines-page)::before {
+    height: 140px !important;
+  }
+
+  .app-root:has(.voice-sessions-page.is-session-open)::before {
+    height: 0 !important;
+  }
+
+  .app-root .app-content,
+  .app-content:has(.analytics-page),
+  .app-content:has(.zoho-feedback-scope),
+  .app-content:has(.dealer-page),
+  .app-content:has(.enquiries-header-actions),
+  .app-content:has(.pipelines-page),
+  .app-content:has(.voice-sessions-page:not(.is-session-open)) {
+    padding-top: 156px !important;
+  }
+
+  .app-content:has(.voice-sessions-page.is-session-open) {
+    padding-top: 5px !important;
+  }
+
+  .flow-page-header,
+  .analytics-page > .analytics-header,
+  .gg-page-header,
+  .pipelines-page > .pipelines-hero,
+  .walkin-header,
+  .dealer-page > .dealer-header,
+  .zoho-feedback-scope .setup-page > .setup-hero,
+  .voice-sessions-page > .voice-sessions-page-header {
+    height: 140px !important;
+    min-height: 140px !important;
+  }
+
+  .voice-sessions-page > .voice-sessions-page-header {
+    right: 32px;
+    left: 280px;
+  }
+
+  .voice-sessions-page:not(.is-session-open) {
+    height: calc(100dvh - 168px) !important;
   }
 }

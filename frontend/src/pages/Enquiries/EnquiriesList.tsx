@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { ArrowRight, AudioLines, Clock3, Mail, Plus, RefreshCw } from 'lucide-react'
+import { ArrowRight, AudioLines, Clock3, Mail, Plus, RefreshCw, X } from 'lucide-react'
 import PageLoader from '../../components/PageLoader'
 import { OfficeDialog, OfficeNotice } from '../../components/OfficeUi'
 import FilterBar from '../../components/FilterBar/FilterBar'
@@ -11,6 +11,7 @@ import { enquiryListPath, type EnquiryPage } from '../../services/enquiryService
 import type { Enquiry } from '../../types/enquiry'
 import { recordingStatusFromEnquiry } from '../../recording/status'
 import { formatCustomerName } from '../../utils/formatCustomerName'
+import WalkinRegistration from '../Walkins/WalkinRegistration'
 import './EnquiriesList.css'
 
 type MissedVisitor = {
@@ -76,13 +77,29 @@ export default function EnquiriesList() {
   const location = useLocation(); const confirmation = (location.state as { confirmation?: string } | null)?.confirmation; const [filters, setFilters] = useState<{ query?: string; channel?: string; branch?: string }>({}); const [debounced, setDebounced] = useState(filters); const [page, setPage] = useState(1); const { workspace, user } = useOffice(); const profile = useScopedResource<Profile>('/profile'); const result = useScopedResource<EnquiryPage>(enquiryListPath({ page, ...debounced })); const data = result.data
   const sender: MailSender = { name: formatCustomerName(profile.data?.display_name || user?.user_metadata?.display_name || 'Sales team'), email: user?.email || '', phone: profile.data?.phone || '' }
   const showRegisterVisitor = workspace?.role === 'owner' || workspace?.role === 'salesperson'
-  const [missedOpen, setMissedOpen] = useState(false); const [missedLoading, setMissedLoading] = useState(false); const [missedError, setMissedError] = useState(''); const [missedVisitors, setMissedVisitors] = useState<MissedVisitor[]>([]); const [detailVisitor, setDetailVisitor] = useState<MissedVisitor | null>(null); const [mailVisitor, setMailVisitor] = useState<MailVisitor | null>(null); const [editVisitor, setEditVisitor] = useState<MissedVisitor | null>(null)
+  const [missedOpen, setMissedOpen] = useState(false); const [missedLoading, setMissedLoading] = useState(false); const [missedError, setMissedError] = useState(''); const [missedVisitors, setMissedVisitors] = useState<MissedVisitor[]>([]); const [detailVisitor, setDetailVisitor] = useState<MissedVisitor | null>(null); const [mailVisitor, setMailVisitor] = useState<MailVisitor | null>(null); const [editVisitor, setEditVisitor] = useState<MissedVisitor | null>(null); const [registerVisitorOpen, setRegisterVisitorOpen] = useState(false); const [isPhoneViewport, setIsPhoneViewport] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 760px)').matches)
   useEffect(() => { const timer = setTimeout(() => setDebounced(filters), 250); return () => clearTimeout(timer) }, [filters])
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 760px)')
+    const syncViewport = () => { setIsPhoneViewport(media.matches); if (!media.matches) setRegisterVisitorOpen(false) }
+    syncViewport()
+    media.addEventListener?.('change', syncViewport)
+    return () => media.removeEventListener?.('change', syncViewport)
+  }, [])
+  useEffect(() => {
+    if (!registerVisitorOpen) return
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => { document.body.style.overflow = previousOverflow }
+  }, [registerVisitorOpen])
   async function loadMissedVisitors() { if (!workspace) return; setMissedLoading(true); setMissedError(''); try { const response = await request<{ items: MissedVisitor[] }>('/walkins/missed-visitors', workspace.id); setMissedVisitors(response.items || []) } catch (reason) { setMissedError(reason instanceof Error ? reason.message : 'Missed visitors could not be loaded.') } finally { setMissedLoading(false) } }
   function openMissedVisitors() { setMissedOpen(true); void loadMissedVisitors() }
+  const registerVisitorAction = showRegisterVisitor ? (isPhoneViewport
+    ? <button type="button" className="button button-primary" onClick={() => setRegisterVisitorOpen(true)}><Plus size={16} /> Register visitor</button>
+    : <Link className="button button-primary" to="/enquiries/register"><Plus size={16} /> Register visitor</Link>) : null
 
   return <div>
-    <header className="flow-page-header"><div><div className="page-kicker">SALES INBOX</div><h1 className="page-title">Enquiries</h1><p>Capture, qualify, and progress every customer opportunity from first conversation to next action.</p></div><div className="enquiries-header-actions"><button type="button" className="button button-secondary" onClick={openMissedVisitors}><Clock3 size={16} /> Missed visitors</button>{showRegisterVisitor && <Link className="button button-primary" to="/enquiries/register"><Plus size={16} /> Register visitor</Link>}</div></header>
+    <header className="flow-page-header"><div><div className="page-kicker">SALES INBOX</div><h1 className="page-title">Enquiries</h1><p>Capture, qualify, and progress every customer opportunity from first conversation to next action.</p></div><div className="enquiries-header-actions"><button type="button" className="button button-secondary" onClick={openMissedVisitors}><Clock3 size={16} /> Missed visitors</button>{registerVisitorAction}</div></header>
     {confirmation && <p role="status" className="flow-note">{confirmation}</p>}
     <section className="flow-panel"><FilterBar channels={['Incoming Call', 'Outgoing Call', 'Retail Walk-in', 'Dealership', 'Project', 'Supported WhatsApp', 'Email', 'Other']} branches={[...new Set(data?.items.map(item => item.branch) ?? [])]} onChange={next => { setFilters(previous => ({ ...previous, ...next })); setPage(1) }} /></section>
     {result.error && <div className="flow-error" role="alert">{result.error} <button type="button" onClick={() => void result.reload()}>Try again</button></div>}
@@ -94,11 +111,17 @@ export default function EnquiriesList() {
       <dl className="enquiry-list-meta"><div><dt>Assigned executive</dt><dd>{enquiry.assignedSalesperson || enquiry.assignedSalespersonEmail || enquiry.assignedExecutive || 'Assigned executive'}</dd></div><div><dt>Source</dt><dd>{enquiry.channel || 'Not provided'}</dd></div><div><dt>Customer type</dt><dd>{customerTypeLabel(enquiry.customerType)}</dd></div>{enquiry.company && <div><dt>Organisation</dt><dd>{enquiry.company}</dd></div>}</dl>
       <div className="enquiry-card-actions"><Link className="button button-secondary" to={`/enquiries/${enquiry.id}`}>View enquiry <ArrowRight size={15} /></Link><Link className="button button-primary" to={startSessionUrl(enquiry)}>Continue conversation</Link></div>
     </article> })}</div>
-    {!result.loading && !result.error && !data?.items.length && <div className="flow-empty"><h2>No enquiries found</h2><p>{filters.query || filters.channel || filters.branch ? 'Try adjusting the filters.' : 'Capture your first customer conversation to start the sales workflow.'}</p>{showRegisterVisitor && <Link to="/enquiries/register" className="button button-primary">Register visitor</Link>}</div>}
+    {!result.loading && !result.error && !data?.items.length && <div className="flow-empty"><h2>No enquiries found</h2><p>{filters.query || filters.channel || filters.branch ? 'Try adjusting the filters.' : 'Capture your first customer conversation to start the sales workflow.'}</p>{registerVisitorAction}</div>}
     <footer className="list-pagination"><span>{data?.total ?? 0} enquiries · Page {page} of {Math.max(1, data?.totalPages ?? 1)}</span><div><button disabled={page === 1 || result.loading} onClick={() => setPage(value => value - 1)}>Previous</button><button disabled={result.loading || !data || page >= data.totalPages} onClick={() => setPage(value => value + 1)}>Next</button><button aria-label="Refresh enquiries" disabled={result.loading} onClick={() => void result.reload()}><RefreshCw size={16} /></button></div></footer>
     {missedOpen && <OfficeDialog title="Missed visitors" close={() => setMissedOpen(false)} className="missed-visitors-dialog"><p className="missed-visitors-intro">Visitors registered at reception who left without a started conversation. Follow-up details remain available for 14 days.</p>{missedError && <OfficeNotice error>{missedError}</OfficeNotice>}{missedLoading ? <PageLoader kind="walkins" label="Reviewing missed visitors" detail="Checking today’s visitor registrations and follow-up window." compact /> : missedVisitors.length ? <div className="missed-visitors-grid">{missedVisitors.map(visitor => <MissedVisitorCard key={visitor.id} visitor={visitor} onOpen={setDetailVisitor} />)}</div> : <div className="missed-visitors-empty"><Clock3 size={24} /><strong>No missed visitors</strong><span>Everyone currently has a started conversation or has been cleared from the follow-up window.</span></div>}</OfficeDialog>}
     {detailVisitor && <MissedVisitorDetailsDialog visitor={detailVisitor} onClose={() => setDetailVisitor(null)} onMail={visitor => { setDetailVisitor(null); setMailVisitor(visitor) }} onEdit={visitor => { setDetailVisitor(null); setEditVisitor(visitor) }} />}
     {mailVisitor && workspace && <FollowUpMailDialog visitor={mailVisitor} sender={sender} workspaceId={workspace.id} onClose={() => setMailVisitor(null)} onSent={() => void loadMissedVisitors()} />}
     {editVisitor && workspace && <EditMissedVisitorDialog visitor={editVisitor} workspaceId={workspace.id} onClose={() => setEditVisitor(null)} onSaved={() => void loadMissedVisitors()} />}
+    {registerVisitorOpen && isPhoneViewport && <div className="mobile-registration-backdrop" role="presentation">
+      <section className="mobile-registration-modal" role="dialog" aria-modal="true" aria-labelledby="mobile-registration-title">
+        <div className="mobile-registration-modal-heading"><div><span>VISITOR REGISTRATION</span><h2 id="mobile-registration-title">Register a visitor</h2></div><button type="button" aria-label="Close visitor registration" onClick={() => setRegisterVisitorOpen(false)}><X size={19} /></button></div>
+        <div className="mobile-registration-modal-body"><WalkinRegistration enquiryMode embedded onClose={() => setRegisterVisitorOpen(false)} /></div>
+      </section>
+    </div>}
   </div>
 }

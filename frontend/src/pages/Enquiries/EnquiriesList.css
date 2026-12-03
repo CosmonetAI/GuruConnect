@@ -138,6 +138,104 @@
 @media (max-width: 900px) { .enquiries-grid, .missed-visitors-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 760px) { .enquiries-header-actions { width: 100%; } .enquiries-header-actions .button { flex: 1; } .enquiries-grid, .missed-visitors-grid { grid-template-columns: 1fr; } }
 
+/* On phones, keep the enquiries screen in place and open registration as a
+   contained modal. Only the form body scrolls, so the page context remains
+   visible behind it. */
+.mobile-registration-backdrop { display: none; }
+@media (max-width: 760px) {
+  .mobile-registration-backdrop {
+    position: fixed;
+    inset: 68px 0 0;
+    z-index: 1300;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding: 10px;
+    background: rgba(15, 35, 65, .48);
+    backdrop-filter: blur(2px);
+  }
+
+  .mobile-registration-modal {
+    display: flex;
+    flex-direction: column;
+    width: min(100%, 520px);
+    height: calc(100dvh - 88px);
+    min-height: 0;
+    overflow: hidden;
+    border: 1px solid #d8e4f1;
+    border-radius: 16px;
+    background: #fff;
+    box-shadow: 0 22px 60px rgba(14, 36, 67, .28);
+  }
+
+  .mobile-registration-modal-heading {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 14px 14px 12px;
+    border-bottom: 1px solid #e4ecf5;
+    background: #fbfdff;
+  }
+
+  .mobile-registration-modal-heading span {
+    color: #3563a0;
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: .12em;
+  }
+
+  .mobile-registration-modal-heading h2 {
+    margin: 4px 0 0;
+    color: #102d52;
+    font-size: 19px;
+    line-height: 1.15;
+  }
+
+  .mobile-registration-modal-heading button {
+    display: grid;
+    flex: 0 0 auto;
+    width: 34px;
+    height: 34px;
+    place-items: center;
+    padding: 0;
+    border: 1px solid #d5e2ef;
+    border-radius: 9px;
+    background: #f1f6fc;
+    color: #35618f;
+  }
+
+  .mobile-registration-modal-body {
+    min-height: 0;
+    overflow: hidden;
+    flex: 1 1 auto;
+  }
+
+  .mobile-registration-modal-body > .walkin-page {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    max-width: none;
+    padding: 0;
+    overflow: hidden;
+  }
+
+  .mobile-registration-modal-body > .walkin-page > .walkin-form {
+    flex: 1 1 0;
+    height: 0;
+    min-height: 0;
+    max-height: none;
+    margin: 0;
+    padding: 16px 14px 24px;
+    overflow: hidden;
+    overscroll-behavior: contain;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+}
+
 /* Enquiry cards stay compact and show the current customer data only. */
 .enquiries-grid { grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); }
 .enquiry-card-actions { margin-top: 12px; flex-wrap: nowrap; align-items: stretch; }

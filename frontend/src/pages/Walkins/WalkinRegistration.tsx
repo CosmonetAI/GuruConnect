@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useNavigate, useBlocker, type NavigateOptions } from 'react-router-dom'
-import { Check, CheckCircle2, LoaderCircle } from 'lucide-react'
+import { Check, CheckCircle2, LoaderCircle, X } from 'lucide-react'
 import { z } from 'zod'
 import { type RegisterWalkinInput, type WalkinAgent } from '../../types/walkin'
 import { request } from '../../services/officeApi'
@@ -85,10 +85,13 @@ function RotatingPrompt({ prompt }: { prompt: keyof typeof rotatingPrompts }) {
   return <span className="walkin-rotating-prompt" key={`${prompt}-${index}`}>({rotatingPrompts[prompt][index]})</span>
 }
 
-export default function WalkinRegistration({ enquiryMode = false }: { enquiryMode?: boolean }) {
+export default function WalkinRegistration({ enquiryMode = false, embedded = false, onClose }: { enquiryMode?: boolean; embedded?: boolean; onClose?: () => void }) {
   const { user, workspace, setCaptureBusy, setPresencePaused } = useOffice()
   const routeNavigate = useNavigate()
-  const navigate = (path: string, options?: NavigateOptions) => routeNavigate(enquiryMode && path === '/walkins' ? '/enquiries' : path, options)
+  const navigate = (path: string, options?: NavigateOptions) => {
+    if (embedded && path === '/walkins') { onClose?.(); return }
+    routeNavigate(enquiryMode && path === '/walkins' ? '/enquiries' : path, options)
+  }
   const [form, setForm] = useState(initialValues)
   const [errors, setErrors] = useState<FormErrors>({})
   const [error, setError] = useState('')
@@ -115,6 +118,13 @@ export default function WalkinRegistration({ enquiryMode = false }: { enquiryMod
   const selfAssignSalesperson = workspace?.role === 'salesperson'
   const selfAssignOwner = workspace?.role === 'owner'
   const currentDisplayName = user?.user_metadata?.display_name || user?.email || 'Salesperson'
+  const closeRegistration = () => {
+    const hasUnsavedData = Object.entries(form).some(([key, value]) => value !== initialValues[key as keyof FormValues]) || Boolean(voiceId || voiceBusy)
+    if (hasUnsavedData && !window.confirm('Entered information will not be saved. Close registration?')) return
+    allowLeave.current = true
+    if (embedded) onClose?.()
+    else navigate('/walkins')
+  }
   useEffect(() => { setCaptureBusy?.(voiceBusy || saving); return () => setCaptureBusy?.(false) }, [voiceBusy, saving, setCaptureBusy])
   useEffect(() => { setPresencePaused?.(true); return () => setPresencePaused?.(false) }, [setPresencePaused])
   useEffect(() => {
@@ -303,9 +313,13 @@ export default function WalkinRegistration({ enquiryMode = false }: { enquiryMod
         if (!linked) { try { sessionStorage.setItem(`guruconnect:walkin-audio:${user?.id}:${workspace.id}:${visit.id}`, recordingId) } catch { /* best effort */ } }
       }
       allowLeave.current = true
-      navigate(enquiryMode
-        ? (visit.convertedEnquiryReference ? `/enquiries/${encodeURIComponent(visit.convertedEnquiryReference)}` : '/enquiries')
-        : '/walkins', { replace: true, state: enquiryMode ? undefined : { successMessage: 'Registration completed' } })
+      if (embedded) {
+        onClose?.()
+      } else {
+        navigate(enquiryMode
+          ? (visit.convertedEnquiryReference ? `/enquiries/${encodeURIComponent(visit.convertedEnquiryReference)}` : '/enquiries')
+          : '/walkins', { replace: true, state: enquiryMode ? undefined : { successMessage: 'Registration completed' } })
+      }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Visitor could not be registered.')
     } finally {
@@ -314,13 +328,13 @@ export default function WalkinRegistration({ enquiryMode = false }: { enquiryMod
   }
 
   return (
-    <div className="walkin-page">
-      <header className="walkin-header">
+    <div className={`walkin-page${embedded ? ' is-embedded' : ''}`}>
+      {!embedded && <header className="walkin-header">
         <div>
           <h1>Register a visitor</h1>
           <p>Capture just enough to direct the customer to the right person.</p>
         </div>
-      </header>
+      </header>}
       {showProcessingModal && <div className="walkin-processing-backdrop" role="presentation">
         <section className="walkin-processing-modal" role="dialog" aria-modal="true" aria-labelledby="walkin-processing-title">
           <WalkinProcessingBanner stage={processingStage} />
@@ -328,14 +342,16 @@ export default function WalkinRegistration({ enquiryMode = false }: { enquiryMod
       </div>}
       {error && <div className="walkin-alert error" role="alert">{error}</div>}
 
-      <form className="walkin-card walkin-form" onSubmit={(event) => void submit(event)} noValidate>
+      <form id="walkin-registration-form" className="walkin-card walkin-form" onSubmit={(event) => void submit(event)} noValidate>
         <section>
+          <div className="walkin-registration-sticky">
             <div className="walkin-section-heading">
             <span>01</span>
             <div><h2>Customer information</h2><p>Required fields are marked with an asterisk.</p></div>
             <div className="walkin-registration-recorder">
               <ConversationRecorder customerName={form.customerName} customerPhone={`${form.phoneCountryCode}${form.mobileNumber}`} customerEmail={form.email} title="Walk-in registration" onConversationChange={id => { voiceConversation.current = id; setVoiceId(id); setProcessingModalDismissed(!id); if (!id) { manuallyEditedFields.current.clear(); setVoicePreview(null); setForm(initialValues); setErrors({}) } }} onBusyChange={setVoiceBusy} chunkSeconds={6} audioBucket="walkin-audio" compact registrationOnly />
             </div>
+            <button type="button" className="walkin-registration-close" aria-label="Close visitor registration" title="Close visitor registration" onClick={closeRegistration}><X size={17} /></button>
           </div>
           {voiceId && <div className="walkin-live-results" aria-live="polite">
             <div className="walkin-live-results-header"><strong>Live registration details</strong><span>{voicePreview?.conversation?.english_state === 'complete' ? 'Translation complete' : 'Listening and extracting…'}</span></div>
@@ -344,6 +360,10 @@ export default function WalkinRegistration({ enquiryMode = false }: { enquiryMod
             </div>
             <small>Live transcription is shown while recording. Visitor details are translated and extracted once after you end the recording.</small>
           </div>}
+          </div>
+        </section>
+
+        <div className="walkin-form-scroll">
           <div className="walkin-form-grid">
             <Field label={<>{form.customerType === 'vendor' ? 'Vendor Name' : 'Customer Full Name'} <RotatingPrompt prompt="name" /></>} name="customerName" required error={errors.customerName}><div className="walkin-voice-input"><input disabled={voiceBusy} id="customerName" type="text" inputMode="text" pattern="[\p{L}\s.'’-]+" maxLength={150} autoComplete="name" value={form.customerName} onChange={(event) => update('customerName', sanitizeTextInput(event.target.value, 150))} placeholder={form.customerType === 'vendor' ? 'Vendor name' : 'Customer name'} /><VoiceFieldMic field="name" workspaceId={workspace?.id || ''} memberId={workspace?.member_id} disabled={voiceBusy || !workspace} onValue={value => update('customerName', sanitizeTextInput(value, 150))} /></div></Field>
             <Field label={<>{form.customerType === 'vendor' ? 'Vendor Phone No.' : 'Customer Phone No.'} <RotatingPrompt prompt="phone" /></>} name="mobileNumber" required error={errors.mobileNumber}><div className="walkin-phone-input"><select aria-label="Country code" value={form.phoneCountryCode} onChange={(event) => update('phoneCountryCode', event.target.value as FormValues['phoneCountryCode'])}>{countryCodes.map(([code, country], index) => <option key={`${code}-${country}-${index}`} value={code}>{code} {country}</option>)}</select><div className="walkin-voice-input"><input disabled={voiceBusy} id="mobileNumber" type="tel" autoComplete="tel" inputMode="numeric" maxLength={10} value={form.mobileNumber} onChange={(event) => update('mobileNumber', sanitizePhoneNumber(event.target.value))} placeholder="10 digit phone number" aria-invalid={!!errors.mobileNumber} /><VoiceFieldMic field="phone" workspaceId={workspace?.id || ''} memberId={workspace?.member_id} disabled={voiceBusy || !workspace} onValue={value => update('mobileNumber', sanitizePhoneNumber(value))} /></div></div></Field>
@@ -354,11 +374,15 @@ export default function WalkinRegistration({ enquiryMode = false }: { enquiryMod
             <Field label={<>{form.customerType === 'vendor' ? 'Vendor Organisation Name' : 'Customer Organisation Name'} <RotatingPrompt prompt="organisation" /></>} name="companyName" error={errors.companyName}><div className="walkin-voice-input"><input id="companyName" maxLength={150} autoComplete="organization" value={form.companyName} onChange={(event) => update('companyName', sanitizeTextInput(event.target.value, 150))} placeholder="Not provided" /><VoiceFieldMic field="organisation" workspaceId={workspace?.id || ''} memberId={workspace?.member_id} disabled={voiceBusy || !workspace} onValue={value => update('companyName', sanitizeTextInput(value, 150))} /></div></Field>
             <Field label={<>{form.customerType === 'vendor' ? 'Vendor Purchase Requirement' : 'Customer Project Requirement'} <RotatingPrompt prompt="requirement" /></>} name="projectName" error={errors.projectName}><div className="walkin-voice-input"><input id="projectName" maxLength={150} value={form.projectName} onChange={(event) => update('projectName', sanitizeTextInput(event.target.value, 150))} placeholder="Not provided" /><VoiceFieldMic field="requirement" workspaceId={workspace?.id || ''} memberId={workspace?.member_id} disabled={voiceBusy || !workspace} onValue={value => update('projectName', sanitizeTextInput(value, 150))} /></div></Field>
           </div>
-        </section>
 
         {error && <div className="walkin-alert error" role="alert">{error}</div>}
-        <div className="walkin-form-actions"><button type="button" className="walkin-button secondary" disabled={voiceBusy || saving} onClick={() => navigate('/walkins')}>Cancel</button><button className="walkin-button primary" type="submit" disabled={saving || !workspace || voiceBusy}>{saving ? 'Saving visitor…' : <><CheckCircle2 size={17} /> Register visitor</>}</button></div>
+        <div className="walkin-form-actions walkin-form-actions-desktop"><button type="button" className="walkin-button secondary" disabled={voiceBusy || saving} onClick={() => navigate('/walkins')}>Cancel</button><button className="walkin-button primary" type="submit" disabled={saving || !workspace || voiceBusy}>{saving ? 'Saving visitor…' : <><CheckCircle2 size={17} /> Register visitor</>}</button></div>
+        </div>
       </form>
+      <div className="walkin-form-actions walkin-form-actions-mobile">
+        <button type="button" className="walkin-button secondary" disabled={voiceBusy || saving} onClick={() => navigate('/walkins')}>Cancel</button>
+        <button form="walkin-registration-form" className="walkin-button primary" type="submit" disabled={saving || !workspace || voiceBusy}>{saving ? 'Saving visitor…' : <><CheckCircle2 size={17} /> Register visitor</>}</button>
+      </div>
       {previewOpen && pendingValues && <div className="walkin-preview-backdrop" role="presentation">
         <section className="walkin-preview-modal" role="dialog" aria-modal="true" aria-labelledby="walkin-preview-title">
           <div className="walkin-preview-header"><div><span className="page-kicker">FINAL REVIEW</span><h2 id="walkin-preview-title">Confirm visitor details</h2><p>Review the captured details before creating the visitor.</p></div></div>

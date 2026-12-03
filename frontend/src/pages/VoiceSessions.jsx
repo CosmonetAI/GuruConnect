@@ -132,12 +132,12 @@ const documentMatchRank = (record, { customerName, email, phone, priority }) => 
   return 6;
 };
 
-function SessionDocumentsModal({ identity, cart, documentResult, documents, documentSearchState, searchQuery, onSearchQueryChange, documentsError, onOpenDocument, onCreate, onDownload, onClose, permissions, onRecordDelete }) {
+function SessionDocumentsModal({ identity, cart, documentResult, documents, documentSearchState, documentsBusy, searchQuery, onSearchQueryChange, documentsError, onOpenDocument, onCreate, onDownload, onClose, permissions, onRecordDelete }) {
   if (typeof document === "undefined") return null;
   return createPortal(<div className="session-documents-modal-backdrop" role="presentation" onClick={onClose}>
     <section className="session-documents-modal" role="dialog" aria-modal="true" aria-label="Documents for this customer" onClick={(event) => event.stopPropagation()}>
       <div className="session-documents-modal-heading"><div className="session-documents-modal-heading-copy"><small>ZOHO BOOKS</small><strong>Documents for {identity.name || "this customer"}</strong></div><SessionDocumentSearchStatus documentSearchState={documentSearchState} /><button type="button" onClick={onClose} aria-label="Close documents"><X size={18} /></button></div>
-      <SessionDocumentsPanel cart={cart} documentResult={documentResult} documents={documents} documentSearchState={documentSearchState} searchQuery={searchQuery} onSearchQueryChange={onSearchQueryChange} documentsError={documentsError} onOpenDocument={onOpenDocument} onCreate={onCreate} onDownload={onDownload} permissions={permissions} onRecordDelete={onRecordDelete} />
+      <SessionDocumentsPanel cart={cart} documentResult={documentResult} documents={documents} documentSearchState={documentSearchState} documentsBusy={documentsBusy} searchQuery={searchQuery} onSearchQueryChange={onSearchQueryChange} documentsError={documentsError} onOpenDocument={onOpenDocument} onCreate={onCreate} onDownload={onDownload} permissions={permissions} onRecordDelete={onRecordDelete} />
     </section>
   </div>, document.body);
 }
@@ -420,7 +420,7 @@ function SessionViewModal({ view, identity, selectedContact, liveTags, liveKeywo
   );
 }
 
-function SessionDocumentsPanel({ cart, documentResult, documents, documentSearchState, searchQuery, onSearchQueryChange, documentsError, onOpenDocument, onCreate, onDownload, permissions, onRecordDelete }) {
+function SessionDocumentsPanel({ cart, documentResult, documents, documentSearchState, documentsBusy = false, searchQuery, onSearchQueryChange, documentsError, onOpenDocument, onCreate, onDownload, permissions, onRecordDelete }) {
   const [searchInput, setSearchInput] = useState(searchQuery ?? "");
   const hasCart = cart.length > 0;
   const searchItems = sessionDocumentDefinitions.map((definition) => ({ definition, state: documentSearchState[definition.type] })).filter(({ state }) => state);
@@ -441,6 +441,7 @@ function SessionDocumentsPanel({ cart, documentResult, documents, documentSearch
         </div>
       </div>
       {documentsError && <p className="session-documents-error">{documentsError}</p>}
+      {(documentsBusy || searchItems.some(({ state }) => state.status === "searching")) && <div className="session-documents-loading" role="status" aria-live="polite"><LoaderCircle size={15} className="session-search-spinner" aria-hidden="true" /><span>Searching Zoho Books documents…</span></div>}
       {documents.length > 0 && <div className="session-documents-results" aria-label="Matching Zoho Books documents">
         {documents.map((record) => {
           const definition = sessionDocumentDefinitions.find((item) => item.type === record.__document_type) || sessionDocumentDefinitions[0];
@@ -635,10 +636,14 @@ export default function VoiceSessions() {
     [recorderSessions, setRecorderSessions] = useState([]),
     [identity, setIdentity] = useState(initialIdentity),
     [conversationId, setConversationId] = useState(null),
-    [selectedContact, setSelectedContact] = useState(null);
+    [selectedContact, setSelectedContact] = useState(null),
+    [isNewSessionOpen, setIsNewSessionOpen] = useState(() => (
+      typeof window === "undefined" || typeof window.matchMedia !== "function" || !window.matchMedia("(max-width: 760px)").matches
+    ));
   const [sessionBusy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [contactBusy, setContactBusy] = useState(false);
+  const [sessionTransitioning, setSessionTransitioning] = useState(false);
   const [needsCollapsed, setNeedsCollapsed] = useState(false),
     [notesCollapsed, setNotesCollapsed] = useState(false);
   const [notes, setNotes] = useState([]),
@@ -957,8 +962,9 @@ export default function VoiceSessions() {
   }, []);
   const open = async (id) => {
     if (busyRef.current) return;
+    setIsNewSessionOpen(false);
     setContextHydrated(null);
-    const ticket = ++selection.current; busyRef.current = true; setBusy(true); setError('');
+    const ticket = ++selection.current; busyRef.current = true; setBusy(true); setSessionTransitioning(true); setError('');
     try {
       const data = await sessionCall(`/voice-sessions/${id}/history`);
       if (!alive.current || ticket !== selection.current) return;
@@ -976,10 +982,11 @@ export default function VoiceSessions() {
       setSelectedContact({ id: `session:${id}`, name: data.session?.name || '', phone: data.session?.phone || '', email: data.session?.email || '', tags: data.session?.tags || [], sources: ['Session'], enquiry_id: data.session?.enquiry_id, enquiry_stage: data.session?.enquiry_stage, records: { ...(data.session?.books_contact_id ? { books: data.session.books_contact_id } : {}), ...(data.session?.bigin_contact_id ? { bigin: data.session.bigin_contact_id } : {}) } });
       void loadSessionExtras(id, ticket).catch((e) => { if (alive.current && ticket === selection.current && e.name !== 'AbortError') setError(e.message); });
     } catch (e) { if (alive.current && ticket === selection.current && e.name !== 'AbortError') setError(e.message); }
-    finally { if (alive.current && ticket === selection.current) { setBusy(false); busyRef.current = false; } }
+    finally { if (alive.current && ticket === selection.current) { setBusy(false); setSessionTransitioning(false); busyRef.current = false; } }
   };
   const prepareSession = async (contact = selectedContact) => {
     if (busyRef.current) return;
+    setIsNewSessionOpen(false);
     const ticket = ++selection.current;
     const next = contact
       ? {
@@ -992,7 +999,7 @@ export default function VoiceSessions() {
       setError("Enter the customer’s name and phone number before starting the session.");
       return;
     }
-    busyRef.current = true; setBusy(true);
+    busyRef.current = true; setBusy(true); setSessionTransitioning(true);
     setError("");
     clearLiveWorkspace();
     setIdentity(next);
@@ -1035,7 +1042,7 @@ export default function VoiceSessions() {
     } catch (e) {
       if (alive.current && ticket === selection.current && e.name !== 'AbortError') setError(e.message);
     } finally {
-      if (alive.current && ticket === selection.current) { setBusy(false); busyRef.current = false; }
+      if (alive.current && ticket === selection.current) { setBusy(false); setSessionTransitioning(false); busyRef.current = false; }
     }
   };
   useEffect(() => {
@@ -1049,10 +1056,11 @@ export default function VoiceSessions() {
     }
     // Dev-only: Strict Mode re-runs effects and the unmount cleanup aborts the in-flight start.
     if (!import.meta.env.DEV) return undefined;
-    return () => { startedFromEnquiry.current = false; busyRef.current = false; setBusy(false); };
+    return () => { startedFromEnquiry.current = false; busyRef.current = false; setBusy(false); setSessionTransitioning(false); };
   }, []);
   const chooseContact = (contact) => {
     if (busyRef.current) return;
+    setIsNewSessionOpen(false);
     setSelectedContact(contact);
     setIdentity({
       name: contact.name,
@@ -1064,6 +1072,7 @@ export default function VoiceSessions() {
   };
   const reset = () => {
     if (busyRef.current) return;
+    setIsNewSessionOpen(true);
     ++selection.current; sessionRef.current = null;
     setSession(null);
     setMessages([]);
@@ -1078,6 +1087,21 @@ export default function VoiceSessions() {
     clearLiveWorkspace();
     setProductRequirements([newProduct()]);
     setError("");
+  };
+  const toggleNewSession = () => {
+    if (!isNewSessionOpen) {
+      reset();
+      return;
+    }
+    const hasEnteredDetails = Object.values(identity).some((value) => String(value || "").trim());
+    if (hasEnteredDetails && !window.confirm("Closing this form will clear the entered customer details. Continue?")) return;
+    setIsNewSessionOpen(false);
+    setIdentity({ name: "", phone: "", email: "" });
+  };
+  const closeSession = () => {
+    if (busyRef.current) return;
+    reset();
+    setIsNewSessionOpen(false);
   };
   const linkConversation = async (id) => {
     const selectedSession = session;
@@ -1570,7 +1594,7 @@ export default function VoiceSessions() {
       <header className={`flow-page-header voice-sessions-page-header${session ? " is-session-header-hidden" : ""}`} aria-hidden={session ? "true" : undefined}>
         <div>
           <div className="page-kicker">SALES DESK / SESSIONS</div>
-          <h1 className="page-title">Customer conversations</h1>
+          <h1 className="page-title">Customer Conversations</h1>
           <p>Start and manage customer voice sessions.</p>
         </div>
       </header>
@@ -1579,12 +1603,20 @@ export default function VoiceSessions() {
           {error}
         </div>
       )}
-      <div className={`chat-layout voice-sessions-layout${cart.length && cartOpen ? " is-cart-focused" : ""}`}>
+      {sessionTransitioning && <div className="voice-session-transition" role="status" aria-live="polite" aria-busy="true"><LoaderCircle size={28} className="voice-session-transition-spinner" aria-hidden="true" /><strong>Opening customer session</strong><span>Loading conversation…</span></div>}
+      <div className={`chat-layout voice-sessions-layout${cart.length && cartOpen ? " is-cart-focused" : ""}${!session && !isNewSessionOpen ? " is-contact-list-only" : ""}`}>
         <section className="chat-list" inert={cart.length && cartOpen ? true : undefined} aria-hidden={cart.length && cartOpen ? true : undefined}>
           <div className="list-head">
             <span>Contacts & sessions</span>
-            <button type="button" onClick={reset} disabled={busy}>
-              <Plus size={20} />
+            <button
+              type="button"
+              onClick={session ? closeSession : toggleNewSession}
+              disabled={busy}
+              aria-label={session ? "Close session" : isNewSessionOpen ? "Close new session" : "New Session +"}
+              title={session ? "Close session" : isNewSessionOpen ? "Close new session" : "New Session +"}
+            >
+              <span className="new-session-button-label">{session ? "Close session" : isNewSessionOpen ? "Close" : "New Session"}</span>
+              {session || isNewSessionOpen ? <X size={20} aria-hidden="true" /> : <Plus size={20} aria-hidden="true" />}
             </button>
           </div>
           <div className="contact-search">
@@ -1688,9 +1720,8 @@ export default function VoiceSessions() {
               </nav>
             </>
           )}
-          {!session && <div className="messages session-welcome"><div className="welcome">
-            <span className="session-welcome-icon"><Headphones size={32} /></span>
-            <small>YOUR LIVE SALES WORKSPACE</small><h2>Start a customer conversation</h2>
+          {!session && isNewSessionOpen && <div className="messages session-welcome"><div className="welcome">
+            <small>YOUR LIVE SALES WORKSPACE</small><h2>Start a Customer Conversation</h2>
             <p>Select a recent contact or enter customer details. Capture the conversation, see its English translation, and find matching inventory as you speak.</p>
             <div className="identity">
               <label>Customer name<input placeholder="Customer name" value={identity.name} onChange={(event) => setIdentity({ ...identity, name: event.target.value })} /></label>
@@ -1744,7 +1775,7 @@ export default function VoiceSessions() {
               <ConversationRecorder key={`${user?.id}:${workspace?.id}:${session}:${recorderGeneration}`} customerName={identity.name} customerPhone={identity.phone} customerEmail={identity.email} title="Voice session" initialConversationId={conversationId} processingStatus={transcriptionUiStatus} providerReadiness={liveProcessing?.providerReadiness} onConversationChange={linkConversation} onBusyChange={setRecorderBusy} onCaptureChange={setCaptureState} onSaved={() => void recordingSaved()} chunkSeconds={15} grouped sessionOnly />
             </LiveSessionWorkspace>
             {activeTab !== "conversation" && activeTab !== "documents" && <SessionViewModal view={activeTab} identity={identity} selectedContact={selectedContact} liveTags={liveTags} liveKeywords={liveKeywords} recorderSessions={recorderSessions} workspace={workspace} busy={busy} transcriptAvailable={transcriptPreview.length > 0} biginContactId={biginContactId} sessionId={typeof session === "string" ? session : session?.id} onClose={() => setActiveTab("conversation")} onDownloadTranscript={downloadTranscript} onOpenTranscript={(recordingId) => { setActiveTab("conversation"); setArchivedConversationId(recordingId); }} onDeleteRecording={deleteRecorderSession} onUseRecording={useRecordingProducts} replayingRecordingId={replayingRecordingId} onOpenCrm={(deal) => openCrmLeadDeal(navigate, deal)} />}
-            {activeTab === "documents" && <SessionDocumentsModal identity={identity} cart={cart} documentResult={documentResult} documents={sessionDocuments} documentSearchState={sessionDocumentSearchState} searchQuery={sessionDocumentQuery} onSearchQueryChange={setSessionDocumentQuery} documentsError={sessionDocumentsError} onOpenDocument={(record) => void openSessionDocument(record)} onCreate={() => void openDocumentModal()} onDownload={() => { try { downloadDocumentPdf(documentResult); setDocumentProgress({ state: "success", label: `${documentTypeLabel(documentResult?.document?.type)} PDF downloaded` }); } catch (error) { setDocumentError(error.message); } }} onClose={() => setActiveTab("conversation")} permissions={documentPermissions} onRecordDelete={(record) => setSessionDocuments(current => current.filter(item => item !== record))} />}
+            {activeTab === "documents" && <SessionDocumentsModal identity={identity} cart={cart} documentResult={documentResult} documents={sessionDocuments} documentSearchState={sessionDocumentSearchState} documentsBusy={sessionDocumentsBusy} searchQuery={sessionDocumentQuery} onSearchQueryChange={setSessionDocumentQuery} documentsError={sessionDocumentsError} onOpenDocument={(record) => void openSessionDocument(record)} onCreate={() => void openDocumentModal()} onDownload={() => { try { downloadDocumentPdf(documentResult); setDocumentProgress({ state: "success", label: `${documentTypeLabel(documentResult?.document?.type)} PDF downloaded` }); } catch (error) { setDocumentError(error.message); } }} onClose={() => setActiveTab("conversation")} permissions={documentPermissions} onRecordDelete={(record) => setSessionDocuments(current => current.filter(item => item !== record))} />}
           </>}
         </section>
       </div>

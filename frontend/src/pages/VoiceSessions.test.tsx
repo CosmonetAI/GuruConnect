@@ -76,11 +76,11 @@ describe('live session integration', () => {
   it('hides the page header while a customer session is open', async () => {
     installLiveApi()
     render(<MemoryRouter><VoiceSessions /></MemoryRouter>)
-    expect(screen.getByRole('heading', { name: 'Customer conversations', level: 1 })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Customer Conversations', level: 1 })).toBeInTheDocument()
     fireEvent.click(await screen.findByRole('button', { name: /Customer A/ }))
     await waitFor(() => expect(mocks.recorder?.customerName).toBe('Customer A'))
     expect(mocks.presence).toHaveBeenCalledWith(true)
-    expect(screen.queryByRole('heading', { name: 'Customer conversations', level: 1 })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Customer Conversations', level: 1 })).not.toBeInTheDocument()
     expect(screen.queryByText('Enquiry stage')).not.toBeInTheDocument()
   })
 
