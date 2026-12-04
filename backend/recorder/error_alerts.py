@@ -113,8 +113,12 @@ def analyze_with_openai(record: logging.LogRecord, settings, raw: str) -> ErrorA
                                   str(payload.get("summary") or fallback.summary)[:1200],
                                   str(payload.get("developer_context") or fallback.developer_context)[:1800],
                                   [str(item)[:300] for item in payload.get("suggested_next_steps", []) if str(item).strip()][:5] or fallback.suggested_next_steps)
-    except Exception:
-        logging.getLogger(__name__).warning("error_alert_ai_summary_failed", extra={"suppress_error_email": True})
+    except Exception as error:
+        logging.getLogger(__name__).warning(
+            "error_alert_ai_summary_failed exception_type=%s",
+            type(error).__name__,
+            extra={"suppress_error_email": True},
+        )
         return fallback
 
 
@@ -137,8 +141,18 @@ def send_error_alert_email(settings, subject: str, body: str, html_body: str | N
     message.set_content(body)
     if html_body:
         message.add_alternative(html_body, subtype="html")
-    with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=20) as smtp:
-        smtp.starttls(context=ssl.create_default_context())
+    # SMTP submission port 465 negotiates TLS immediately.  The other
+    # supported SMTP submission ports (for example 2525 and 587) start in
+    # plaintext and upgrade with STARTTLS.
+    if settings.smtp_port == 465:
+        smtp_client = smtplib.SMTP_SSL
+        smtp_kwargs = {"context": ssl.create_default_context()}
+    else:
+        smtp_client = smtplib.SMTP
+        smtp_kwargs = {}
+    with smtp_client(settings.smtp_host, settings.smtp_port, timeout=20, **smtp_kwargs) as smtp:
+        if settings.smtp_port != 465:
+            smtp.starttls(context=ssl.create_default_context())
         if settings.smtp_username and settings.smtp_password:
             smtp.login(settings.smtp_username, settings.smtp_password.get_secret_value())
         smtp.send_message(message)
@@ -166,5 +180,11 @@ class ErrorAlertEmailHandler(logging.Handler):
             label = PRIORITY_LABELS[analysis.priority]
             subject = f"[GuruConnect] [{self.settings.environment}] [{label}] Backend error: {record.name}"
             send_error_alert_email(self.settings, subject, _body(analysis, raw))
-        except Exception:
-            logging.getLogger(__name__).warning("error_alert_email_failed", extra={"suppress_error_email": True})
+        except Exception as error:
+            # Keep the failure actionable without logging SMTP credentials or
+            # the provider's potentially sensitive response body.
+            logging.getLogger(__name__).warning(
+                "error_alert_email_failed exception_type=%s smtp_host=%s smtp_port=%s",
+                type(error).__name__, self.settings.smtp_host, self.settings.smtp_port,
+                extra={"suppress_error_email": True},
+            )
