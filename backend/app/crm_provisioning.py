@@ -170,6 +170,8 @@ async def provision_enquiry_lead(zoho, *, name: str, phone: str = "", email: str
     }
     if details.get("amount") not in (None, ""):
         payload["Amount"] = float(details["amount"])
+    if details.get("expected_revenue") not in (None, ""):
+        payload["Expected_Revenue"] = float(details["expected_revenue"])
     created = _first(await zoho.create_pipeline(payload))
     if not created or not created.get("id"):
         raise RuntimeError("Bigin pipeline creation returned no lead id")

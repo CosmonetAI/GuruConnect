@@ -10,6 +10,13 @@ const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
 export const localMode = !configured && loopback && (import.meta.env.DEV || import.meta.env.VITE_LOCAL_MODE === 'true');
 export const supabase = configured ? createClient(url!, key!, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } }) : null;
 export const apiBase = (import.meta.env.VITE_API_URL || 'http://127.0.0.1:8010').replace(/\/$/, '');
+const configuredReadTimeout = Number(import.meta.env.VITE_API_READ_TIMEOUT_MS);
+// Zoho-backed reads can include auth refresh plus one or more provider calls.
+// Keep the deadline bounded, but do not cancel a healthy deployed request at
+// ten seconds while the backend is still waiting on Zoho.
+export const readTimeoutMs = Number.isFinite(configuredReadTimeout) && configuredReadTimeout >= 1000
+  ? configuredReadTimeout
+  : 45000;
 const serviceErrorMessages: Record<string, string> = {
   api_unreachable: localMode ? 'Local services could not be reached. Check the running API and refresh this screen.' : 'Workspace services could not be reached. Check your connection and try again.',
   configuration_mismatch: 'Workspace services are using different modes. Ask your administrator to finish the workspace setup, then try again.',
@@ -81,7 +88,7 @@ export async function request<T>(path: string, workspace?: string | null, init: 
   init.signal?.addEventListener('abort', cancelled, { once: true });
   if (init.signal?.aborted) cancelled();
   const read = ['GET', 'HEAD'].includes((init.method ?? 'GET').toUpperCase());
-  const timeout = setTimeout(() => abort.abort(new DOMException('The request took too long.', 'TimeoutError')), read ? 10000 : 30000);
+  const timeout = setTimeout(() => abort.abort(new DOMException('The request took too long.', 'TimeoutError')), read ? readTimeoutMs : 30000);
   try {
     return await abortable((async () => {
       if (abort.signal.aborted) throw abort.signal.reason;
@@ -89,7 +96,7 @@ export async function request<T>(path: string, workspace?: string | null, init: 
       if (abort.signal.aborted) throw abort.signal.reason;
       if (!session && !localMode) throw new ApiError(401, 'session_expired', 'Your session has expired. Sign in to continue.');
       const selectedMemberId = selectedWorkspaceMember(workspace, memberId);
-      assertWorkspaceWritable(init.method ?? 'GET', session?.user?.id, selectedMemberId);
+      if (!path.startsWith('/dealer/')) assertWorkspaceWritable(init.method ?? 'GET', session?.user?.id, selectedMemberId);
       const headers = new Headers(init.headers);
       if (session) {
         headers.set('Authorization', `Bearer ${session.access_token}`);
@@ -98,7 +105,8 @@ export async function request<T>(path: string, workspace?: string | null, init: 
       if (workspace) headers.set('X-Workspace-ID', workspace);
       if (selectedMemberId) headers.set('X-Workspace-Member-ID', selectedMemberId);
       if (init.body && !(init.body instanceof FormData)) headers.set('Content-Type', 'application/json');
-      const response = await fetch(`${apiBase}/api/v1${path}`, { ...init, headers, signal: abort.signal, credentials: 'omit' });
+      const apiPrefix = path.startsWith('/dealer/') ? '/api' : '/api/v1';
+      const response = await fetch(`${apiBase}${apiPrefix}${path}`, { ...init, headers, signal: abort.signal, credentials: 'omit' });
       if (configured && response.headers.get('X-GuruConnect-Mode') === 'local') throw new ApiError(503, 'configuration_mismatch', 'Frontend and backend modes differ.');
       if (!response.ok) {
         const body = await response.json().catch(() => ({})) as { detail?: string | { message?: string; code?: string }; error?: { message?: string; code?: string } };
@@ -131,7 +139,7 @@ export async function requestStream(path: string, workspace?: string | null, ini
     signal?.throwIfAborted();
     if (!session && !localMode) throw new ApiError(401, 'session_expired', 'Your session has expired. Sign in to continue.');
     const selectedMemberId = selectedWorkspaceMember(workspace, memberId);
-    assertWorkspaceWritable(init.method ?? 'GET', session?.user?.id, selectedMemberId);
+    if (!path.startsWith('/dealer/')) assertWorkspaceWritable(init.method ?? 'GET', session?.user?.id, selectedMemberId);
     const headers = new Headers(init.headers);
     if (session) {
       headers.set('Authorization', `Bearer ${session.access_token}`);
@@ -139,7 +147,8 @@ export async function requestStream(path: string, workspace?: string | null, ini
     }
     if (workspace) headers.set('X-Workspace-ID', workspace);
     if (selectedMemberId) headers.set('X-Workspace-Member-ID', selectedMemberId);
-    const response = await fetch(`${apiBase}/api/v1${path}`, { ...init, headers, signal, credentials: 'omit' });
+    const apiPrefix = path.startsWith('/dealer/') ? '/api' : '/api/v1';
+    const response = await fetch(`${apiBase}${apiPrefix}${path}`, { ...init, headers, signal, credentials: 'omit' });
     if (configured && response.headers.get('X-GuruConnect-Mode') === 'local') throw new ApiError(503, 'configuration_mismatch', 'Frontend and backend modes differ.');
     if (!response.ok) {
       const body = await response.json().catch(() => ({})) as { detail?: string | Record<string, unknown>; error?: Record<string, unknown> };
@@ -179,8 +188,8 @@ export function normalizeResponse(path: string, input: unknown): unknown {
   return input;
 }
 export const json = (method: string, value?: unknown, key?: string): RequestInit => ({ method, body: value === undefined ? undefined : JSON.stringify(value), headers: key ? { 'Idempotency-Key': key } : undefined });
-export type Role = 'owner' | 'salesperson' | 'receptionist';
-export interface Workspace { id: string; name: string; role: Role; actor_role?: Role; member_id?: string; display_name?: string; }
+export type Role = 'owner' | 'salesperson' | 'receptionist' | 'dealer';
+export interface Workspace { id: string; name: string; role: Role; actor_role?: Role; member_id?: string; display_name?: string; member_created_at?: string; account_name?: string; mapping_configured?: boolean; discount_percent?: number; }
 export interface Customer { id: string; name: string; created_at: string; notes?: string; }
 export interface Conversation {
   id: string; customer_name_snapshot: string; salesperson_name_snapshot?: string; title?: string; location?: string;
@@ -199,6 +208,6 @@ export interface Job { id: string; run_id?: string; window_id?: string | null; j
 export interface Run { id: string; engine_id: string; kind: string; state: string; model?: string; transcript_version_id?: string; covered_seconds?: number; created_at?: string; versions?: {id:string;english_state:string;kind:string}[]; processed_audio_seconds?:number; translation_characters?:number; translation_strategy?:string; translator_model?:string; translation_input_tokens?:number; translation_output_tokens?:number; }
 export interface Connection { id: string; engine_id: string; state: string; enabled: boolean; generation: number; last_test_at?: string; last_error?: string; queued_jobs?: number; inflight_jobs?: number; safe_config?: Record<string, unknown>; safe_metadata?: { platform_managed?: boolean; readiness_source?: string }; }
 export interface EngineSettings { default_engine_id: string | null; salesperson_engine_selection?: boolean; comparison_allowed?: boolean; allowed_engine_ids?: string[]; budget_policy?:Record<string,unknown>; server_managed_providers?: boolean; }
-export interface Member { user_id: string; display_name?: string; email?: string; role: Role; status: string; availability_status?: string; final_status?: string; final_status_until?: string | null; last_seen_at?: string; }
+export interface Member { user_id: string; display_name?: string; email?: string; role: Role; status: string; created_at?: string; account_name?: string; mapping_configured?: boolean; discount_percent?: number; availability_status?: string; final_status?: string; final_status_until?: string | null; last_seen_at?: string; }
 export function message(error: unknown): string { return error instanceof Error ? error.message : 'Something went wrong. Please try again.'; }
 export function duration(seconds = 0): string { const s = Math.max(0, Math.floor(seconds)); return `${Math.floor(s / 60).toString().padStart(2, '0')}:${(s % 60).toString().padStart(2, '0')}`; }

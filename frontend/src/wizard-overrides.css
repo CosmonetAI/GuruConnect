@@ -99,18 +99,19 @@
 .product-card-actions { display: flex; justify-content: flex-end; margin-top: 10px; }
 .product-card-actions { align-items: center; gap: 7px; flex-wrap: wrap; }
 .product-card-actions button { border: 1px solid #cbdbea; border-radius: 7px; padding: 7px 10px; background: #fff; color: #1762a5; cursor: pointer; font-size: 12px; font-weight: 700; }
-.document-card-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; margin-top: 10px; flex-wrap: wrap; }
-.document-card-primary-actions { display: flex; align-items: center; gap: 7px; flex: 1 1 auto; flex-wrap: wrap; }
-.document-card-actions button { border: 1px solid #1762a5; border-radius: 8px; padding: 7px 10px; background: #fff; color: #1762a5; cursor: pointer; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.document-card-actions { display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; margin-top: 12px; flex-wrap: wrap; }
+.document-card-primary-actions { display: flex; align-items: center; justify-content: flex-start; gap: 8px; min-width: 0; flex: 0 1 auto; flex-wrap: nowrap; }
+.document-card-actions button { display: inline-flex; align-items: center; justify-content: center; min-height: 34px; border: 1px solid #c9d9ea; border-radius: 9px; padding: 7px 11px; background: #f8fbff; color: #1d5c9b; box-shadow: 0 1px 2px rgba(24, 74, 119, .06); cursor: pointer; font-size: 12px; font-weight: 700; white-space: nowrap; transition: border-color 140ms ease, background 140ms ease, box-shadow 140ms ease, transform 140ms ease; }
+.document-card-actions button:hover:not(:disabled) { border-color: #8ab5e8; background: #eef6ff; box-shadow: 0 4px 10px rgba(24, 74, 119, .1); transform: translateY(-1px); }
 .document-card-actions .document-card-delete-action { border-color: #efb4b0; color: #b42318; background: #fffafa; }
 .document-card-actions .document-card-delete-action:hover { border-color: #d96c65; background: #fff3f2; }
-.document-card-actions .document-card-delete-action { display: inline-grid; place-items: center; width: 34px; min-width: 34px; height: 34px; padding: 0; }
+.document-card-actions .document-card-delete-action { display: inline-grid; place-items: center; width: 34px; min-width: 34px; height: 34px; margin-left: auto; padding: 0; }
 .document-card-actions button:disabled { opacity: .6; cursor: wait; }
 .session-document-record-card .document-card-actions { position: relative; z-index: 2; width: 100%; margin-top: 10px; }
-.session-document-record-card .document-card-primary-actions { gap: 6px; }
-.session-document-record-card .document-card-actions button { flex: 0 0 auto; padding: 6px 8px; font-size: 10px; }
+.session-document-record-card .document-card-primary-actions { gap: 7px; flex: 0 1 auto; flex-wrap: nowrap; }
+.session-document-record-card .document-card-actions button { flex: 0 0 auto; min-height: 34px; padding: 7px 10px; font-size: 11px; }
 .session-document-record-card .document-card-actions .mail-success,
-.session-document-record-card .document-card-actions .mail-error { flex-basis: 100%; }
+.session-document-record-card .document-card-actions .mail-error { flex: 1 0 100%; margin-top: 2px; }
 .product-card-actions .document-card-actions-quote { margin-left: auto; }
 .document-delete-backdrop { position: fixed; inset: 0; z-index: 1200; display: grid; place-items: center; padding: 20px; background: rgba(13, 35, 62, .48); backdrop-filter: blur(3px); }
 .document-delete-dialog { display: grid; grid-template-columns: auto 1fr; gap: 12px 14px; width: min(430px, 100%); padding: 22px; border: 1px solid #f0c7c4; border-radius: 16px; background: #fff; box-shadow: 0 22px 60px rgba(19, 53, 91, .22); }

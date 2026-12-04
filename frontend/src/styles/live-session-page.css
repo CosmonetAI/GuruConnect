@@ -8,7 +8,7 @@
   .app-root:has(.voice-sessions-page.is-session-open)::before { height: 0; }
   .voice-sessions-page.is-session-open .session-processing-pill { top: 32px; }
 }
-.voice-sessions-page > .voice-sessions-page-header { position: fixed; z-index: 999; top: 0; right: 32px; left: 280px; height: 124px; min-height: 124px; margin: 0; padding: 16px 0 8px; background: transparent; }
+.voice-sessions-page > .voice-sessions-page-header { position: fixed; z-index: 999; top: 0; right: 32px; left: 280px; height: 140px; min-height: 140px; margin: 0; padding: 16px 0 8px; background: transparent; }
 .voice-sessions-page > .voice-sessions-page-header { transition: transform 360ms ease, opacity 240ms ease; }
 .voice-sessions-page > .voice-sessions-page-header.is-session-header-hidden { pointer-events: none; opacity: 0; transform: translateY(-100%); }
 .voice-sessions-page > .voice-sessions-page-header > div { max-width: 900px; }
@@ -59,7 +59,6 @@
 .voice-sessions-page .live-session-tabs button.selected { border-bottom-color: #1263ff; color: #0757cd; font-weight: 700; }
 .voice-sessions-page .session-welcome { display: grid; place-items: center; padding: 28px; background: radial-gradient(ellipse at top, #f3f8ff, #fff 65%); }
 .voice-sessions-page .session-welcome .welcome { width: min(510px, 100%); margin: 0 auto; }
-.voice-sessions-page .session-welcome-icon { display: grid; width: 70px; height: 70px; place-items: center; margin: 0 auto 22px; border: 1px solid #d4e4ff; border-radius: 22px; background: #edf5ff; color: #1764ee; }
 .voice-sessions-page .session-welcome small { color: #5278a3; font-size: 10px; letter-spacing: 1.5px; font-weight: 700; }
 .voice-sessions-page .session-welcome h2 { margin: 9px 0 12px; color: #152c4f; font-size: 27px; letter-spacing: -.8px; }
 .voice-sessions-page .session-welcome p { margin: 0; color: #7386a1; font-size: 13px; line-height: 1.7; }
@@ -219,7 +218,7 @@
 @media (max-width: 1190px) { .voice-sessions-page .voice-sessions-layout { grid-template-columns: 224px minmax(0, 1fr); }.voice-sessions-page .is-cart-focused { grid-template-columns: 0 minmax(0, 1fr); }.voice-sessions-page .live-session-header { gap: 9px 12px; padding: 12px 15px; }.voice-sessions-page .live-session-header strong { font-size: 19px; }.voice-sessions-page .live-header-pill { font-size: 10px; padding: 7px 9px; } }
 @media (max-width: 1050px) { .voice-sessions-page .session-documents-results { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (max-width: 850px) { .voice-sessions-page .session-documents-results { grid-template-columns: repeat(3, minmax(0, 1fr)); }.session-documents-modal-heading .session-document-search-status { flex-wrap: wrap; justify-content: flex-start; } }
-@media (max-width: 760px) { .app-content:has(.voice-sessions-page) { padding: 84px 8px 8px; }.app-content:has(.voice-sessions-page.is-session-open) { padding-top: 68px; }.voice-sessions-page > .voice-sessions-page-header { position: fixed; top: 0; right: 0; left: 0; height: 68px; min-height: 68px; padding: 10px 16px 8px 68px; }.voice-sessions-page > .voice-sessions-page-header .page-kicker { display: none; }.voice-sessions-page > .voice-sessions-page-header .page-title { margin: 0; font-size: 22px; line-height: 1.1; }.voice-sessions-page > .voice-sessions-page-header p { display: none; }.voice-sessions-page { height: auto; min-height: calc(100dvh - 84px); overflow: visible; }.voice-sessions-page.is-session-open { min-height: calc(100dvh - 68px); }.voice-sessions-page .voice-sessions-layout { display: flex; flex-direction: column; overflow: visible; }.voice-sessions-page .voice-sessions-layout > .chat-list { max-height: 245px; flex: 0 0 auto; }.voice-sessions-page .voice-sessions-layout > .conversation { height: auto; min-height: 680px; overflow: visible; }.voice-sessions-page .is-cart-focused > .chat-list { display: none; }.voice-sessions-page .live-session-header { flex-direction: row; }.voice-sessions-page .live-session-tabs { padding: 0 6px; gap: 0; }.voice-sessions-page .live-session-tabs button { padding: 0 9px; font-size: 10px; }.voice-sessions-page .session-welcome { padding: 25px 18px; }.voice-sessions-page .session-welcome h2 { font-size: 23px; }.voice-sessions-page .live-session-workspace .recording-consent { width: 100%; }.voice-sessions-page .session-documents-search-heading { grid-template-columns: 1fr; gap: 11px; align-items: stretch; }.voice-sessions-page .session-document-search-row { width: 100%; }.voice-sessions-page .session-document-search-input { flex: 1; min-width: 0; }.voice-sessions-page .session-documents-modal-title-row { flex-wrap: wrap; gap: 9px; }.voice-sessions-page .session-document-search-status { justify-content: flex-start; position: static !important; }.session-documents-modal { width: 96vw; max-height: 88vh; }.session-documents-modal > .session-documents-panel { padding: 14px; } }
+@media (max-width: 760px) { .app-content:has(.voice-sessions-page) { padding: 84px 8px 8px; }.app-content:has(.voice-sessions-page.is-session-open) { padding-top: 68px; }.voice-sessions-page > .voice-sessions-page-header { position: fixed; top: 0; right: 0; left: 0; height: 68px; min-height: 68px; padding: 10px 16px 8px 68px; }.voice-sessions-page > .voice-sessions-page-header .page-kicker { display: none; }.voice-sessions-page > .voice-sessions-page-header .page-title { margin: 0; font-size: 22px; line-height: 1.1; }.voice-sessions-page > .voice-sessions-page-header p { display: none; }.voice-sessions-page { height: auto; min-height: calc(100dvh - 84px); overflow: visible; }.voice-sessions-page.is-session-open { min-height: calc(100dvh - 68px); }.voice-sessions-page .voice-sessions-layout { display: flex; flex-direction: column; overflow: visible; }.voice-sessions-page .voice-sessions-layout > .chat-list { max-height: 245px; flex: 0 0 auto; }.voice-sessions-page .voice-sessions-layout.is-contact-list-only > .chat-list { max-height: none; min-height: calc(100dvh - 84px); flex: 1 1 auto; }.voice-sessions-page .voice-sessions-layout.is-contact-list-only > .conversation { display: none; }.voice-sessions-page .new-session-button-label { display: inline; margin-right: 4px; font-size: 11px; font-weight: 700; }.voice-sessions-page .voice-sessions-layout:not(.is-contact-list-only) .new-session-button-label { display: none; }.voice-sessions-page .voice-sessions-layout > .conversation { height: auto; min-height: 680px; overflow: visible; }.voice-sessions-page .is-cart-focused > .chat-list { display: none; }.voice-sessions-page .live-session-header { flex-direction: row; }.voice-sessions-page .live-session-tabs { padding: 0 6px; gap: 0; }.voice-sessions-page .live-session-tabs button { padding: 0 9px; font-size: 10px; }.voice-sessions-page .session-welcome { padding: 25px 18px; }.voice-sessions-page .session-welcome h2 { font-size: 23px; }.voice-sessions-page .live-session-workspace .recording-consent { width: 100%; }.voice-sessions-page .session-documents-search-heading { grid-template-columns: 1fr; gap: 11px; align-items: stretch; }.voice-sessions-page .session-document-search-row { width: 100%; }.voice-sessions-page .session-document-search-input { flex: 1; min-width: 0; }.voice-sessions-page .session-document-search-status { justify-content: flex-start; position: static !important; }.session-documents-modal { width: 96vw; max-height: 88vh; }.session-documents-modal > .session-documents-panel { padding: 14px; } }
 @media (max-width: 520px) { .voice-sessions-page .session-documents-results { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) { .voice-sessions-page .voice-sessions-layout, .voice-sessions-page .voice-sessions-layout > .chat-list { transition: none; } }
 
@@ -249,4 +248,345 @@
   .voice-sessions-page .lws-recording-footer .session-recorder .recorder-panel { grid-template-columns: 34px minmax(0, 1fr); }
   .voice-sessions-page .lws-recording-footer .recorder-controls { grid-column: 1 / -1; justify-content: flex-start; }
   .voice-sessions-page .lws-recording-footer .pending-audio-row { align-items: flex-start; flex-direction: column; }
+}
+
+/* Keep the new-session action readable at every breakpoint. */
+.voice-sessions-page .list-head { display: flex; justify-content: space-between; gap: 10px; }
+.voice-sessions-page .list-head > span { min-width: 0; }
+.voice-sessions-page .list-head button {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: auto;
+  min-width: 106px;
+  white-space: nowrap;
+}
+.voice-sessions-page .new-session-button-label { display: inline; margin: 0; font-size: 11px; font-weight: 700; }
+
+@media (min-width: 769px) {
+  .app-content:has(.voice-sessions-page:not(.is-session-open)) { padding-top: 156px; }
+  .voice-sessions-page:not(.is-session-open) { height: calc(100dvh - 168px); }
+}
+
+@media (min-width: 1200px) {
+  .voice-sessions-page .voice-sessions-layout { grid-template-columns: minmax(300px, 320px) minmax(0, 1fr); }
+}
+
+/* Phone session layout: keep the customer header and status pills above the
+   actual conversation. These selectors target the current live-session DOM. */
+@media (max-width: 760px) {
+  .voice-sessions-page > .voice-sessions-page-header {
+    display: none;
+  }
+  .app-content:has(.voice-sessions-page) {
+    padding-top: 68px;
+  }
+  .voice-sessions-page > .voice-sessions-page-header {
+    padding-right: 210px;
+  }
+  .voice-sessions-page > .voice-sessions-page-header > div { min-width: 0; }
+  .voice-sessions-page > .voice-sessions-page-header .page-title {
+    max-width: 178px;
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+    font-size: 22px;
+    line-height: 1;
+  }
+  .voice-sessions-page .voice-sessions-layout.is-contact-list-only > .chat-list {
+    min-height: calc(100dvh - 84px);
+    max-height: none;
+  }
+  .voice-sessions-page .voice-sessions-layout:not(.is-contact-list-only) > .conversation {
+    min-height: calc(100dvh - 84px - 245px);
+  }
+  .voice-sessions-page .voice-sessions-layout:not(.is-contact-list-only) > .chat-list {
+    flex: 0 0 245px;
+    height: 245px;
+    max-height: 245px;
+    overflow-y: auto;
+  }
+  .voice-sessions-page .voice-sessions-layout:not(.is-contact-list-only) {
+    height: auto;
+    min-height: calc(100dvh - 84px);
+  }
+  .voice-sessions-page .voice-sessions-layout:not(.is-contact-list-only) > .conversation {
+    flex: 0 0 auto;
+    height: calc(100dvh - 84px - 245px);
+    min-height: calc(100dvh - 84px - 245px);
+    overflow: visible;
+  }
+  .voice-sessions-page .session-welcome {
+    flex: 1 1 auto;
+    height: calc(100dvh - 84px - 245px);
+    min-height: calc(100dvh - 84px - 245px);
+    align-items: start;
+    overflow-y: auto;
+  }
+  .voice-sessions-page .session-welcome .welcome { min-height: 100%; padding-top: 10px; }
+  .voice-sessions-page .list-head button { min-width: 106px; }
+  .voice-sessions-page .voice-sessions-layout:not(.is-contact-list-only) .list-head button { min-width: 70px; }
+  .voice-sessions-page .voice-sessions-layout:not(.is-contact-list-only) .new-session-button-label { display: inline; }
+  .voice-sessions-page.is-session-open .voice-sessions-layout > .chat-list {
+    flex: 0 0 auto;
+    height: auto;
+    max-height: none;
+    overflow: visible;
+  }
+  .voice-sessions-page.is-session-open .voice-sessions-layout > .chat-list > :not(.list-head) { display: none; }
+  .voice-sessions-page.is-session-open .voice-sessions-layout > .chat-list .list-head button { min-width: 112px; }
+  .voice-sessions-page.is-session-open .voice-sessions-layout > .chat-list .new-session-button-label { display: inline; }
+  .voice-sessions-page.is-session-open .voice-sessions-layout > .conversation {
+    flex: 1 1 auto;
+    height: calc(100dvh - 68px - 58px);
+    min-height: calc(100dvh - 68px - 58px);
+  }
+  .voice-sessions-page:not(.is-session-open) .voice-sessions-layout:not(.is-contact-list-only) > .chat-list {
+    flex: 0 0 auto;
+    height: auto;
+    max-height: none;
+    overflow: visible;
+  }
+  .voice-sessions-page:not(.is-session-open) .voice-sessions-layout:not(.is-contact-list-only) > .chat-list > :not(.list-head) { display: none; }
+  .voice-sessions-page:not(.is-session-open) .voice-sessions-layout:not(.is-contact-list-only) > .chat-list .list-head button { min-width: 70px; }
+  .voice-sessions-page:not(.is-session-open) .voice-sessions-layout:not(.is-contact-list-only) > .conversation {
+    flex: 1 1 auto;
+    height: calc(100dvh - 84px - 58px);
+    min-height: calc(100dvh - 84px - 58px);
+  }
+  .voice-sessions-page:not(.is-session-open) .voice-sessions-layout:not(.is-contact-list-only) .session-welcome {
+    height: calc(100dvh - 84px - 58px);
+    min-height: calc(100dvh - 84px - 58px);
+  }
+}
+@media (max-width: 760px) {
+  .session-documents-modal-backdrop {
+    align-items: start;
+    padding: 80px 12px 12px;
+  }
+  .session-documents-modal {
+    width: 100%;
+    height: calc(100dvh - 92px);
+    max-height: calc(100dvh - 92px);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border-radius: 12px;
+  }
+  .session-documents-modal-heading {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px;
+    padding: 14px;
+  }
+  .session-documents-modal-heading-copy {
+    grid-column: 1;
+    min-width: 0;
+  }
+  .session-documents-modal-heading button {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .session-documents-modal-heading .session-document-search-status {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 5px;
+  }
+  .session-documents-modal-heading .session-document-search-status-item {
+    flex: 1 1 auto;
+    max-width: 100%;
+  }
+  .session-documents-modal > .session-documents-panel {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .session-documents-results {
+    grid-template-columns: 1fr;
+  }
+  .voice-sessions-page.is-session-open .voice-sessions-layout > .conversation {
+    display: flex;
+    flex-direction: column;
+    height: auto;
+    min-height: 0;
+    overflow: visible;
+  }
+  .voice-sessions-page.is-session-open .live-session-header {
+    display: flex;
+    flex: 0 0 auto;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 9px;
+    min-height: 0;
+    padding: 12px 14px;
+    position: relative;
+    z-index: 3;
+  }
+  .voice-sessions-page.is-session-open .live-session-header .session-customer-heading {
+    width: 100%;
+    margin-right: 0;
+  }
+  .voice-sessions-page.is-session-open .live-session-header .live-header-status {
+    width: 100%;
+    max-width: none;
+    align-items: flex-start;
+    justify-content: flex-start;
+  }
+  .voice-sessions-page.is-session-open .live-session-tabs {
+    position: relative;
+    z-index: 2;
+    flex: 0 0 auto;
+    width: 100%;
+  }
+  .voice-sessions-page.is-session-open .live-session-workspace {
+    display: block;
+    flex: 0 0 auto;
+    width: 100%;
+    height: auto;
+    min-height: 0;
+    overflow: visible;
+  }
+  .voice-sessions-page.is-session-open .live-session-workspace .lws-work-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 0;
+    padding: 8px;
+    overflow: visible;
+  }
+  .voice-sessions-page.is-session-open .live-session-workspace:not(.is-cart-view) .lws-cart-lane {
+    display: none;
+  }
+  .voice-sessions-page.is-session-open .live-session-workspace .lws-conversation-lane,
+  .voice-sessions-page.is-session-open .live-session-workspace .lws-notes {
+    width: 100%;
+    min-height: 0;
+  }
+  .voice-sessions-page.is-session-open .live-session-workspace .lws-conversation {
+    width: 100%;
+    min-height: 220px;
+    max-height: 320px;
+  }
+}
+
+/* Documents are rendered in a body portal, so keep their card actions scoped
+   to the modal rather than relying on page-wrapper styles. */
+.session-documents-modal .session-document-record-card .document-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+.session-documents-modal .session-document-record-card .document-card-primary-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  min-width: 0;
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+}
+.session-documents-modal .session-document-record-card .document-card-actions button {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  padding: 7px 10px;
+  border: 1px solid #c9d9ea;
+  border-radius: 9px;
+  background: #f8fbff;
+  color: #1d5c9b;
+  box-shadow: 0 1px 2px rgba(24, 74, 119, .06);
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  transition: border-color 140ms ease, background 140ms ease, box-shadow 140ms ease, transform 140ms ease;
+}
+.session-documents-modal .session-document-record-card .document-card-actions button:hover:not(:disabled) {
+  border-color: #8ab5e8;
+  background: #eef6ff;
+  box-shadow: 0 4px 10px rgba(24, 74, 119, .1);
+  transform: translateY(-1px);
+}
+.session-documents-modal .session-document-record-card .document-card-actions .document-card-delete-action {
+  width: 34px;
+  min-width: 34px;
+  height: 34px;
+  margin-left: auto;
+  padding: 0;
+  border-color: #efb4b0;
+  background: #fffafa;
+  color: #b42318;
+}
+.session-documents-modal .session-document-record-card .document-card-actions .document-card-delete-action:hover:not(:disabled) {
+  border-color: #d96c65;
+  background: #fff3f2;
+}
+.session-documents-modal .session-document-record-card .document-card-actions .mail-success,
+.session-documents-modal .session-document-record-card .document-card-actions .mail-error {
+  flex: 1 0 100%;
+  margin-top: 2px;
+}
+.voice-session-transition {
+  position: fixed;
+  z-index: 1100;
+  inset: 140px 0 0 248px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 24px;
+  background: rgba(238, 244, 251, .88);
+  color: #173557;
+  text-align: center;
+  backdrop-filter: blur(3px);
+}
+.voice-session-transition-spinner {
+  color: #1764ee;
+  animation: session-document-search-spin .8s linear infinite;
+}
+.voice-session-transition strong { font-size: 15px; }
+.voice-session-transition span { color: #607895; font-size: 11px; }
+
+@media (max-width: 760px) {
+  .voice-session-transition {
+    inset: 68px 0 0;
+    z-index: 1250;
+  }
+  .session-documents-loading {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 92px;
+    padding: 18px;
+    border: 1px dashed #bfd5ef;
+    border-radius: 10px;
+    background: #f5f9ff;
+    color: #2862c7;
+    text-align: center;
+  }
+  .session-documents-loading .session-search-spinner {
+    flex: 0 0 auto;
+  }
+  .session-documents-modal .session-document-record-card .document-card-actions {
+    flex-wrap: nowrap;
+  }
+  .session-documents-modal .session-document-record-card .document-card-primary-actions {
+    flex: 0 1 auto;
+  }
+  .session-documents-modal .session-document-record-card .document-card-actions button {
+    padding-inline: 9px;
+  }
 }

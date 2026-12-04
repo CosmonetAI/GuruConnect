@@ -7,6 +7,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 import hashlib
 import json
+import logging
 import math
 from typing import Literal
 from uuid import UUID, NAMESPACE_URL, uuid5
@@ -18,6 +19,9 @@ from sqlalchemy import text
 
 from .sales_pdf import render_demo_sales_pdf
 from .document_email import EmailDeliveryError, delivery_fingerprint, send_document_email
+
+
+log = logging.getLogger(__name__)
 
 
 class SalesLine(BaseModel):
@@ -46,6 +50,9 @@ class SalesDocumentInput(DocumentEmailInput):
     line_items: list[SalesLine] = Field(min_length=1, max_length=50)
     source_document_id: str | None = Field(default=None, min_length=1, max_length=100)
     source_document_number: str | None = Field(default=None, min_length=1, max_length=100)
+    # When a document is created from a registered session, keep the exact
+    # local enquiry link so the existing CRM lead can be updated in place.
+    enquiry_id: UUID | None = None
 
 
 def signature(value):
@@ -212,9 +219,20 @@ class SalesDocumentService:
              'sales-order': ('create_sales_order', 'update_sales_order', 'salesorder', 'salesorder_id', 'salesorder_number'),
              'purchase-order': ('create_purchase_order', 'update_purchase_order', 'purchaseorder', 'purchaseorder_id', 'purchaseorder_number')}
 
-    def __init__(self, repository, customer, *, zoho=None, settings=None, demo=False, sender=None):
+    def __init__(self, repository, customer, *, zoho=None, settings=None, demo=False, sender=None, document_sync=None):
         self.repository, self.customer, self.zoho = repository, customer, zoho
-        self.settings, self.demo, self.sender = settings, demo, sender or send_document_email
+        self.settings, self.demo, self.sender, self.document_sync = settings, demo, sender or send_document_email, document_sync
+
+    async def _sync_document(self, row, body):
+        if not self.document_sync or row.get('demo'):
+            return
+        try:
+            await self.document_sync(row, body)
+        except Exception as error:
+            # Books creation and delivery remain successful even if the CRM
+            # provider is temporarily unavailable. The next document retry or
+            # reconciliation can safely update the same lead again.
+            log.warning('session_document_crm_sync_failed document_id=%s exception_type=%s', row.get('id'), type(error).__name__)
 
     async def options(self):
         if not self.demo:
@@ -303,13 +321,21 @@ class SalesDocumentService:
     async def create(self, body: SalesDocumentInput):
         scope = self.repository.scope
         identity = str(uuid5(NAMESPACE_URL, f"guruconnect:sales-document:{scope['organisation_id']}:{scope['member_id']}:{scope['session_id']}:{body.request_id}"))
-        hashed = signature(body.model_dump(mode='json'))
+        request_payload = body.model_dump(mode='json')
+        # Keep retries for documents created before the enquiry link was
+        # added idempotent. A missing optional link is not part of the old
+        # request signature; an explicit link remains part of new requests.
+        if request_payload.get('enquiry_id') is None:
+            request_payload.pop('enquiry_id', None)
+        hashed = signature(request_payload)
         existing = await asyncio.to_thread(self.repository.get, identity)
         if existing:
             if existing['request_hash'] != hashed:
                 raise HTTPException(409, 'This action key belongs to a different document. Review the cart and start a new action.')
             if body.delivery == 'email' and existing.get('state') == 'created' and existing['delivery']['status'] == 'not_requested':
+                await self._sync_document(existing, body)
                 return await self.email(identity, DocumentEmailInput(**{key: getattr(body, key) for key in ('request_id', 'recipient', 'subject', 'message')}))
+            await self._sync_document(existing, body)
             return await self._response(existing)
         if body.delivery == 'email':
             self._email_available(body.recipient)
@@ -325,6 +351,7 @@ class SalesDocumentService:
             raise HTTPException(422, 'Vendors can only receive purchase orders.')
         row = {**scope, 'id': identity, 'request_id': str(body.request_id), 'request_hash': hashed,
                'type': body.type, 'state': 'creating', 'demo': self.demo, 'books_org': org,
+               'enquiry_id': str(body.enquiry_id) if body.enquiry_id else None,
                'customer': self.customer, 'lines': lines, 'currency': status.get('currency') or 'INR',
                'delivery': {'status': 'not_requested', 'provider': 'zoho_books'},
                'created_at': _timestamp(), 'updated_at': _timestamp()}
@@ -386,6 +413,7 @@ class SalesDocumentService:
             await asyncio.to_thread(self.repository.patch, identity, {'state': 'creation_uncertain'})
             raise HTTPException(502, {'code': 'document_creation_uncertain', 'document_started': True, 'document_id': identity,
                 'message': f'Document creation needs review in Zoho Books using reference GC-{identity}. Retrying will not create a duplicate.'}) from None
+        await self._sync_document(row, body)
         if body.delivery == 'email':
             return await self.email(identity, DocumentEmailInput(**{key: getattr(body, key) for key in ('request_id', 'recipient', 'subject', 'message')}))
         return await self._response(row)

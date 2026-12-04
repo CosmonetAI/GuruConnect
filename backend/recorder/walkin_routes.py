@@ -812,7 +812,7 @@ async def ensure_walkin_books_contact(body: WalkinCreate, context: Workspace):
     return contact
 
 
-async def fetch_walkin_crm(body: WalkinCreate, books_contact=None):
+async def fetch_walkin_crm(body: WalkinCreate, books_contact=None, document_total=None):
     """Call external CRM providers without holding a database transaction open."""
     try:
         result = await provision_enquiry_lead(
@@ -821,6 +821,8 @@ async def fetch_walkin_crm(body: WalkinCreate, books_contact=None):
                 "company": body.companyName,
                 "description": body.purposeDescription or body.internalNotes or "Created from ConnectCosmos visitor registration",
                 "requirement": body.projectName,
+                "amount": document_total,
+                "expected_revenue": document_total,
             },
             books_contact=books_contact,
         )
@@ -844,7 +846,13 @@ async def sync_walkin_crm(request: Request, context: Workspace, visit_id, enquir
     if books_contact_id:
         async with request.app.state.db.connection() as connection:
             await connection.execute("update public.guruconnect_enquiries set books_contact_id=%s where id=%s and organisation_id=%s", (str(books_contact_id), enquiry_id, context.id))
-    crm_result, crm_error = await fetch_walkin_crm(body, books_contact=books_contact)
+    document_total = None
+    async with request.app.state.db.connection() as connection:
+        saved_enquiry = await one(connection, "select payload from public.guruconnect_enquiries where id=%s and organisation_id=%s", (enquiry_id, context.id))
+        saved_payload = saved_enquiry.get("payload") if saved_enquiry else {}
+        if isinstance(saved_payload, dict):
+            document_total = saved_payload.get("sessionDocumentTotal") or saved_payload.get("total")
+    crm_result, crm_error = await fetch_walkin_crm(body, books_contact=books_contact, document_total=document_total)
     crm_persisted = False
     if crm_result:
         async with request.app.state.db.connection() as connection:

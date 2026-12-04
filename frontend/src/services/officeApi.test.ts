@@ -32,6 +32,15 @@ describe('local and authenticated request boundaries', () => {
     expect(new Headers(init?.headers).get('X-Workspace-ID')).toBe('workspace-a')
     expect(init?.credentials).toBe('omit')
   })
+  it('routes Dealer API requests to the root API path', async () => {
+    const api = await load()
+    await api.request('/dealer/products', 'workspace-a')
+    await api.requestStream('/dealer/invoices/invoice-a/pdf', 'workspace-a')
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual([
+      'http://127.0.0.1:8010/api/dealer/products',
+      'http://127.0.0.1:8010/api/dealer/invoices/invoice-a/pdf',
+    ])
+  })
   it('fails closed on a public deployment with missing configuration', async () => {
     vi.stubGlobal('location', { hostname: 'public.example.test' })
     const api = await load()
@@ -135,7 +144,7 @@ describe('request deadlines cover auth, fetch and response bodies', () => {
     mocks.getSession.mockImplementation(() => new Promise(resolve => { resolveSession = resolve }))
     const api = await load(); const pending = api.request('/enquiries')
     const rejected = expect(pending).rejects.toMatchObject({ status: 504, code: 'request_timeout' })
-    await vi.advanceTimersByTimeAsync(10000); await rejected
+    await vi.advanceTimersByTimeAsync(45000); await rejected
     resolveSession({ data: { session: { access_token: 'late-session' } } }); await Promise.resolve(); await Promise.resolve()
     expect(fetch).not.toHaveBeenCalled()
   })
@@ -144,7 +153,7 @@ describe('request deadlines cover auth, fetch and response bodies', () => {
     vi.mocked(fetch).mockResolvedValue({ ok: true, status: 200, json: () => new Promise(() => undefined) } as Response)
     const api = await load(); const pending = api.request('/enquiries')
     const rejected = expect(pending).rejects.toMatchObject({ status: 504, code: 'request_timeout' })
-    await vi.advanceTimersByTimeAsync(10000); await rejected
+    await vi.advanceTimersByTimeAsync(45000); await rejected
     expect(fetch).toHaveBeenCalledOnce()
   })
   it('gives a write thirty seconds without automatically resubmitting it', async () => {
